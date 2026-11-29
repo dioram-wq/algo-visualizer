@@ -10,6 +10,13 @@ import {
   insertionSortSteps,
   type InsertionSortAction,
 } from "./insertion-sort.ts";
+import {
+  LINKED_LIST_CODE,
+  linkedListSteps,
+  type LinkedListAction,
+  type LinkedListOperation,
+  type LinkedListStep,
+} from "./linked-list.ts";
 import { MERGE_SORT_CODE, mergeSortSteps, type MergeSortAction } from "./merge-sort.ts";
 import {
   QUICKSORT_CODE,
@@ -86,6 +93,17 @@ const QUEUE_TEXT: Record<Exclude<QueueAction, "underflow">, string> = {
 const QUEUE_DEQUEUE_UNDERFLOW = "    if dequeue and the queue is empty then underflow";
 const QUEUE_PEEK_UNDERFLOW = "    if peek and the queue is empty then underflow";
 
+const LINKED_LIST_TEXT: Record<Exclude<LinkedListAction, "not-found">, string> = {
+  start: "start with the list",
+  "insert-head": "    head <- node",
+  "insert-tail": "    tail.next <- node",
+  search: "    return the node",
+  delete: "    unlink the node",
+};
+
+const LINKED_LIST_SEARCH_MISS = "    if search and x is missing then not found";
+const LINKED_LIST_DELETE_MISS = "    if delete and x is missing then not found";
+
 /** A scan swap leaves the pivot at the end. Seating it records the pivot on the left. */
 function quickSortLineText(step: QuickSortStep): string {
   if (step.action === "swap" && step.pivot !== null && step.pivot === step.left) {
@@ -112,6 +130,16 @@ function queueLineText(step: QueueStep): string {
     throw new Error("An underflow step is missing its operation.");
   }
   return QUEUE_TEXT[step.action];
+}
+
+/** A search miss and a delete miss are different lines of the same action. */
+function linkedListLineText(step: LinkedListStep): string {
+  if (step.action === "not-found") {
+    if (step.operation?.op === "search") return LINKED_LIST_SEARCH_MISS;
+    if (step.operation?.op === "delete") return LINKED_LIST_DELETE_MISS;
+    throw new Error("A not-found step is missing its operation.");
+  }
+  return LINKED_LIST_TEXT[step.action];
 }
 
 function expectLine(listing: CodeListing, line: number, text: string) {
@@ -570,6 +598,132 @@ describe("queue step lines", () => {
     expect(sawPeek).toBe(true);
     expect(sawDequeueUnderflow).toBe(true);
     expect(sawPeekUnderflow).toBe(true);
+  });
+});
+
+describe("linked list step lines", () => {
+  it("lists the pseudocode the panel shows", () => {
+    expect([...LINKED_LIST_CODE.lines]).toEqual([
+      "start with the list",
+      "insert-head(x)",
+      "    head <- node",
+      "insert-tail(x)",
+      "    tail.next <- node",
+      "search(x)",
+      "    if search and x is missing then not found",
+      "    return the node",
+      "delete(x)",
+      "    if delete and x is missing then not found",
+      "    unlink the node",
+    ]);
+  });
+
+  it("points start, each insert, a search, and each delete at their lines", () => {
+    const steps = linkedListSteps([
+      { op: "insert-head", value: 4 },
+      { op: "insert-tail", value: 9 },
+      { op: "insert-head", value: 1 },
+      { op: "search", value: 9 },
+      { op: "delete", value: 1 },
+      { op: "delete", value: 9 },
+      { op: "delete", value: 4 },
+    ]);
+    expect(steps.map((step) => step.action)).toEqual([
+      "start",
+      "insert-head",
+      "insert-tail",
+      "insert-head",
+      "search",
+      "delete",
+      "delete",
+      "delete",
+    ]);
+    for (const step of steps) {
+      expectLine(LINKED_LIST_CODE, step.line, linkedListLineText(step));
+    }
+  });
+
+  it("points a search miss and a delete miss at different not-found lines", () => {
+    const steps = linkedListSteps([
+      { op: "search", value: 7 },
+      { op: "delete", value: 7 },
+    ]);
+    expect(steps.map((step) => step.action)).toEqual(["start", "not-found", "not-found"]);
+    expect(steps[1]?.operation).toEqual({ op: "search", value: 7 });
+    expect(steps[2]?.operation).toEqual({ op: "delete", value: 7 });
+    for (const step of steps) {
+      expectLine(LINKED_LIST_CODE, step.line, linkedListLineText(step));
+    }
+    expect(steps[1]?.line).not.toBe(steps[2]?.line);
+  });
+
+  it("points an empty list and a single starting value at the start line", () => {
+    for (const input of [[], [7]]) {
+      const steps = linkedListSteps([], input);
+      expect(steps).toHaveLength(1);
+      expect(steps[0]?.action).toBe("start");
+      expectLine(LINKED_LIST_CODE, steps[0]?.line ?? -1, LINKED_LIST_TEXT.start);
+    }
+  });
+
+  it("keeps every action inside the listing", () => {
+    const scripts: { initial: readonly number[]; operations: readonly LinkedListOperation[] }[] = [
+      { initial: [], operations: [] },
+      { initial: [7], operations: [] },
+      {
+        initial: [],
+        operations: [{ op: "search", value: 3 }, { op: "delete", value: 3 }],
+      },
+      {
+        initial: [1, 4, 9],
+        operations: [
+          { op: "search", value: 1 },
+          { op: "search", value: 4 },
+          { op: "delete", value: 9 },
+          { op: "search", value: 2 },
+          { op: "delete", value: 2 },
+        ],
+      },
+      {
+        initial: [],
+        operations: [
+          { op: "insert-head", value: 4 },
+          { op: "insert-tail", value: 9 },
+          { op: "insert-head", value: 1 },
+          { op: "search", value: 9 },
+          { op: "search", value: 7 },
+          { op: "delete", value: 1 },
+          { op: "delete", value: 9 },
+          { op: "delete", value: 4 },
+          { op: "delete", value: 4 },
+        ],
+      },
+    ];
+    let sawInsertHead = false;
+    let sawInsertTail = false;
+    let sawSearch = false;
+    let sawDelete = false;
+    let sawSearchMiss = false;
+    let sawDeleteMiss = false;
+    for (const script of scripts) {
+      const steps = linkedListSteps(script.operations, script.initial);
+      expect(steps.length).toBeGreaterThan(0);
+      for (const step of steps) {
+        expectLine(LINKED_LIST_CODE, step.line, linkedListLineText(step));
+        if (step.action === "insert-head") sawInsertHead = true;
+        if (step.action === "insert-tail") sawInsertTail = true;
+        if (step.action === "search") sawSearch = true;
+        if (step.action === "delete") sawDelete = true;
+        if (step.action === "not-found" && step.operation?.op === "search") sawSearchMiss = true;
+        if (step.action === "not-found" && step.operation?.op === "delete") sawDeleteMiss = true;
+      }
+    }
+    expect(sawInsertHead).toBe(true);
+    expect(sawInsertTail).toBe(true);
+    expect(sawSearch).toBe(true);
+    expect(sawDelete).toBe(true);
+    expect(sawSearchMiss).toBe(true);
+    expect(sawDeleteMiss).toBe(true);
   });
 });
 

@@ -1,8 +1,10 @@
 import {
+  LINKED_LIST_CODE,
   linkedListSteps,
   type LinkedListOperation,
   type LinkedListStep,
 } from "./algorithms/linked-list.ts";
+import { createCodePanel } from "./code-panel.ts";
 import { parseNumberList } from "./parse-numbers.ts";
 import { parseLinkedListOperations } from "./parse-linked-list-ops.ts";
 import { createPlayback } from "./playback.ts";
@@ -103,11 +105,13 @@ export function mountLinkedList(stage: HTMLElement): () => void {
     legendItem("is-missing", "missing"),
   );
 
+  const code = createCodePanel(LINKED_LIST_CODE);
+
   const message = document.createElement("p");
   message.className = "message";
   message.setAttribute("aria-live", "polite");
 
-  stage.append(heading, intro, form, error, toolbar, scene, legend, message);
+  stage.append(heading, intro, form, error, toolbar, scene, legend, code.element, message);
 
   let steps: LinkedListStep[] = [];
   const playback = createPlayback();
@@ -138,6 +142,7 @@ export function mountLinkedList(stage: HTMLElement): () => void {
       list.replaceChildren();
       result.textContent = "";
       result.classList.remove("is-missing");
+      code.setLine(null);
       message.textContent = "";
       return;
     }
@@ -146,6 +151,7 @@ export function mountLinkedList(stage: HTMLElement): () => void {
     error.textContent = "";
     progress.textContent = `Step ${playback.index + 1} of ${playback.length}`;
     message.textContent = current.message;
+    code.setLine(current.line);
     const missing = current.action === "not-found";
     const empty = current.values.length === 0;
     list.classList.toggle("is-missing", missing);

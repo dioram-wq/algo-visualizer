@@ -1,3 +1,5 @@
+import { codeLine, type CodeListing, type CodeStep } from "../code-panel.ts";
+
 export type LinkedListOperation =
   | { readonly op: "insert-head"; readonly value: number }
   | { readonly op: "insert-tail"; readonly value: number }
@@ -12,7 +14,44 @@ export type LinkedListAction =
   | "delete"
   | "not-found";
 
-export interface LinkedListStep {
+/**
+ * Short linked list pseudocode for insert-head, insert-tail, search, and
+ * delete. Start is the given list. Insert-head writes a new head, insert-tail
+ * links a node at the tail, search returns a match, and delete unlinks one.
+ * A search miss and a delete miss are different not-found lines. The procedure
+ * headers sit between those lines.
+ */
+export const LINKED_LIST_CODE: CodeListing = {
+  lines: Object.freeze([
+    "start with the list",
+    "insert-head(x)",
+    "    head <- node",
+    "insert-tail(x)",
+    "    tail.next <- node",
+    "search(x)",
+    "    if search and x is missing then not found",
+    "    return the node",
+    "delete(x)",
+    "    if delete and x is missing then not found",
+    "    unlink the node",
+  ]),
+};
+
+const LINKED_LIST_LINE = {
+  start: 0,
+  "insert-head": 2,
+  "insert-tail": 4,
+  search: 7,
+  delete: 10,
+} as const satisfies Record<Exclude<LinkedListAction, "not-found">, number>;
+
+/** The miss check inside search. */
+const LINKED_LIST_SEARCH_MISS_LINE = 6;
+
+/** The miss check inside delete. */
+const LINKED_LIST_DELETE_MISS_LINE = 9;
+
+export interface LinkedListStep extends CodeStep {
   /** Contents after this step. Index 0 is the head and the last index is the tail. */
   readonly values: readonly number[];
   readonly action: LinkedListAction;
@@ -25,6 +64,8 @@ export interface LinkedListStep {
   readonly value: number | null;
   /** Index of the node inserted, found, or removed. Null on the opening snapshot and on a miss. */
   readonly index: number | null;
+  /** 0-based index into `LINKED_LIST_CODE.lines`. */
+  readonly line: number;
   readonly message: string;
 }
 
@@ -117,8 +158,19 @@ function step(
     operation,
     value,
     index,
+    line: codeLine(LINKED_LIST_CODE, lineFor(action, operation)),
     message: describe(values, action, operation, value, index),
   };
+}
+
+/** A search miss and a delete miss highlight different checks. */
+function lineFor(action: LinkedListAction, operation: LinkedListOperation | null): number {
+  if (action === "not-found") {
+    if (operation?.op === "search") return LINKED_LIST_SEARCH_MISS_LINE;
+    if (operation?.op === "delete") return LINKED_LIST_DELETE_MISS_LINE;
+    throw new RangeError("A not-found step is missing its operation.");
+  }
+  return LINKED_LIST_LINE[action];
 }
 
 function describe(

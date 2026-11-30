@@ -12,6 +12,13 @@ import {
 } from "./insertion-sort.ts";
 import { BST_CODE, bstSteps, type BstAction, type BstOperation, type BstStep } from "./bst.ts";
 import {
+  HEAP_CODE,
+  heapSteps,
+  type HeapAction,
+  type HeapOperation,
+  type HeapStep,
+} from "./heap.ts";
+import {
   LINKED_LIST_CODE,
   linkedListSteps,
   type LinkedListAction,
@@ -126,6 +133,22 @@ const BST_SEARCH_TEXT: Record<"compare" | "go-left" | "go-right" | "found", stri
 const BST_EMPTY_MISS = "    if search and the tree is empty then not found";
 const BST_SEARCH_MISS = "    if search and the child is missing then not found";
 
+const HEAP_TEXT: Record<Exclude<HeapAction, "compare" | "swap" | "underflow">, string> = {
+  start: "start with the heap",
+  insert: "    append x",
+  "extract-min": "    remove the root",
+  "last-to-root": "    move the last value to the root",
+  peek: "    return the root",
+};
+
+const HEAP_SIFT_UP_COMPARE = "    while x < parent";
+const HEAP_SIFT_UP_SWAP = "        swap x with its parent";
+const HEAP_CHILDREN_COMPARE = "    compare the two children";
+const HEAP_SIFT_DOWN_COMPARE = "    while parent > smaller child";
+const HEAP_SIFT_DOWN_SWAP = "        swap parent with that child";
+const HEAP_EXTRACT_UNDERFLOW = "    if extract-min and the heap is empty then underflow";
+const HEAP_PEEK_UNDERFLOW = "    if peek and the heap is empty then underflow";
+
 /** A scan swap leaves the pivot at the end. Seating it records the pivot on the left. */
 function quickSortLineText(step: QuickSortStep): string {
   if (step.action === "swap" && step.pivot !== null && step.pivot === step.left) {
@@ -199,6 +222,31 @@ function bstLineText(step: BstStep): string {
     throw new Error("A search step has an unexpected action.");
   }
   throw new Error("A binary search tree step is missing its operation.");
+}
+
+/**
+ * A sift-up comparison, a comparison of the two children, and a sift-down
+ * comparison are different lines, and so are the two swaps. An empty
+ * extract-min and an empty peek are different lines.
+ */
+function heapLineText(step: HeapStep): string {
+  if (step.action === "underflow") {
+    if (step.operation?.op === "extract-min") return HEAP_EXTRACT_UNDERFLOW;
+    if (step.operation?.op === "peek") return HEAP_PEEK_UNDERFLOW;
+    throw new Error("An underflow step is missing its operation.");
+  }
+  if (step.action === "compare") {
+    if (step.against === "parent") return HEAP_SIFT_UP_COMPARE;
+    if (step.against === "children") return HEAP_CHILDREN_COMPARE;
+    if (step.against === "child") return HEAP_SIFT_DOWN_COMPARE;
+    throw new Error("A comparison step is missing its direction.");
+  }
+  if (step.action === "swap") {
+    if (step.against === "parent") return HEAP_SIFT_UP_SWAP;
+    if (step.against === "child") return HEAP_SIFT_DOWN_SWAP;
+    throw new Error("A swap step is missing its direction.");
+  }
+  return HEAP_TEXT[step.action];
 }
 
 function expectLine(listing: CodeListing, line: number, text: string) {
@@ -960,6 +1008,232 @@ describe("binary search tree step lines", () => {
     expect(sawSearchGoRight).toBe(true);
     expect(sawEmptyMiss).toBe(true);
     expect(sawChildMiss).toBe(true);
+  });
+});
+
+describe("binary min-heap step lines", () => {
+  it("lists the pseudocode the panel shows", () => {
+    expect([...HEAP_CODE.lines]).toEqual([
+      "start with the heap",
+      "insert(x)",
+      "    append x",
+      "    while x < parent",
+      "        swap x with its parent",
+      "extract-min()",
+      "    if extract-min and the heap is empty then underflow",
+      "    remove the root",
+      "    move the last value to the root",
+      "    compare the two children",
+      "    while parent > smaller child",
+      "        swap parent with that child",
+      "peek()",
+      "    if peek and the heap is empty then underflow",
+      "    return the root",
+    ]);
+  });
+
+  it("points start, each append, each sift-up comparison, and each sift-up swap at their lines", () => {
+    const steps = heapSteps([
+      { op: "insert", value: 5 },
+      { op: "insert", value: 3 },
+      { op: "insert", value: 4 },
+      { op: "insert", value: 1 },
+    ]);
+    expect(steps.map((step) => step.action)).toEqual([
+      "start",
+      "insert",
+      "insert",
+      "compare",
+      "swap",
+      "insert",
+      "compare",
+      "insert",
+      "compare",
+      "swap",
+      "compare",
+      "swap",
+    ]);
+    const stayed = steps.find((step) => step.action === "compare" && step.relation === "greater");
+    const moved = steps.find((step) => step.action === "compare" && step.relation === "less");
+    expect(stayed?.against).toBe("parent");
+    expect(moved?.against).toBe("parent");
+    expect(stayed?.line).toBe(moved?.line);
+    for (const step of steps) {
+      expectLine(HEAP_CODE, step.line, heapLineText(step));
+    }
+  });
+
+  it("points a root removal, the move to the root, and each sift-down comparison and swap at their lines", () => {
+    const steps = heapSteps([{ op: "extract-min" }, { op: "extract-min" }], [1, 3, 4, 5]);
+    expect(steps.map((step) => step.action)).toEqual([
+      "start",
+      "extract-min",
+      "last-to-root",
+      "compare",
+      "compare",
+      "swap",
+      "extract-min",
+      "last-to-root",
+      "compare",
+    ]);
+    const children = steps[3];
+    const smaller = steps[4];
+    const down = steps[5];
+    const onlyChild = steps[8];
+    expect(children?.against).toBe("children");
+    expect(smaller?.against).toBe("child");
+    expect(smaller?.relation).toBe("greater");
+    expect(down?.against).toBe("child");
+    expect(onlyChild?.against).toBe("child");
+    expect(onlyChild?.relation).toBe("less");
+    expect(smaller?.line).toBe(onlyChild?.line);
+    expect(children?.line).not.toBe(smaller?.line);
+    expect(smaller?.line).not.toBe(down?.line);
+    for (const step of steps) {
+      expectLine(HEAP_CODE, step.line, heapLineText(step));
+    }
+  });
+
+  it("points an empty extract-min and an empty peek at different underflow lines", () => {
+    const steps = heapSteps([{ op: "extract-min" }, { op: "peek" }]);
+    expect(steps.map((step) => step.action)).toEqual(["start", "underflow", "underflow"]);
+    expect(steps[1]?.operation).toEqual({ op: "extract-min" });
+    expect(steps[2]?.operation).toEqual({ op: "peek" });
+    for (const step of steps) {
+      expectLine(HEAP_CODE, step.line, heapLineText(step));
+    }
+    expect(steps[1]?.line).not.toBe(steps[2]?.line);
+  });
+
+  it("points an empty heap and a single starting value at the start line", () => {
+    for (const input of [[], [7]]) {
+      const steps = heapSteps([], input);
+      expect(steps).toHaveLength(1);
+      expect(steps[0]?.action).toBe("start");
+      expectLine(HEAP_CODE, steps[0]?.line ?? -1, HEAP_TEXT.start);
+    }
+  });
+
+  it("points extracting the only value at the remove line, and a last value with no children at the move line", () => {
+    const only = heapSteps([{ op: "extract-min" }], [7]);
+    expect(only.map((step) => step.action)).toEqual(["start", "extract-min"]);
+    const pair = heapSteps([{ op: "extract-min" }], [1, 2]);
+    expect(pair.map((step) => step.action)).toEqual(["start", "extract-min", "last-to-root"]);
+    for (const step of [...only, ...pair]) {
+      expectLine(HEAP_CODE, step.line, heapLineText(step));
+    }
+    expect(only.some((step) => step.action === "last-to-root")).toBe(false);
+    expect(pair.some((step) => step.action === "compare")).toBe(false);
+  });
+
+  it("keeps every action inside the listing", () => {
+    const scripts: { initial: readonly number[]; operations: readonly HeapOperation[] }[] = [
+      { initial: [], operations: [] },
+      { initial: [7], operations: [] },
+      { initial: [], operations: [{ op: "extract-min" }, { op: "peek" }] },
+      { initial: [7], operations: [{ op: "extract-min" }, { op: "peek" }] },
+      { initial: [1, 2], operations: [{ op: "extract-min" }] },
+      { initial: [2, 2], operations: [{ op: "insert", value: 2 }] },
+      { initial: [1, 4, 4, 5], operations: [{ op: "extract-min" }] },
+      { initial: [0, 5, 4, 7, 8, 9, 4], operations: [{ op: "extract-min" }] },
+      { initial: [1, 5, 3, 8, 9, 6, 7, 10], operations: [{ op: "extract-min" }] },
+      {
+        initial: [],
+        operations: [
+          { op: "insert", value: 5 },
+          { op: "insert", value: 3 },
+          { op: "insert", value: 8 },
+          { op: "insert", value: 1 },
+          { op: "peek" },
+          { op: "extract-min" },
+          { op: "extract-min" },
+          { op: "peek" },
+        ],
+      },
+    ];
+    const seen = new Set<HeapAction>();
+    let sawSiftUpCompare = false;
+    let sawSiftUpStay = false;
+    let sawSiftUpSwap = false;
+    let sawChildrenCompare = false;
+    let sawEqualChildren = false;
+    let sawSiftDownCompare = false;
+    let sawSiftDownStay = false;
+    let sawEqualChild = false;
+    let sawSiftDownSwap = false;
+    let sawExtractUnderflow = false;
+    let sawPeekUnderflow = false;
+    let siftUpLine: number | null = null;
+    let childrenLine: number | null = null;
+    let siftDownLine: number | null = null;
+    let siftUpSwapLine: number | null = null;
+    let siftDownSwapLine: number | null = null;
+    for (const script of scripts) {
+      const steps = heapSteps(script.operations, script.initial);
+      expect(steps.length).toBeGreaterThan(0);
+      for (const step of steps) {
+        expectLine(HEAP_CODE, step.line, heapLineText(step));
+        seen.add(step.action);
+        if (step.action === "compare" && step.against === "parent") {
+          sawSiftUpCompare = true;
+          siftUpLine = step.line;
+          if (step.relation !== "less") sawSiftUpStay = true;
+        }
+        if (step.action === "swap" && step.against === "parent") {
+          sawSiftUpSwap = true;
+          siftUpSwapLine = step.line;
+        }
+        if (step.action === "compare" && step.against === "children") {
+          sawChildrenCompare = true;
+          childrenLine = step.line;
+          if (step.relation === "equal") sawEqualChildren = true;
+        }
+        if (step.action === "compare" && step.against === "child") {
+          sawSiftDownCompare = true;
+          siftDownLine = step.line;
+          if (step.relation !== "greater") sawSiftDownStay = true;
+          if (step.relation === "equal") sawEqualChild = true;
+        }
+        if (step.action === "swap" && step.against === "child") {
+          sawSiftDownSwap = true;
+          siftDownSwapLine = step.line;
+        }
+        if (step.action === "underflow" && step.operation?.op === "extract-min") {
+          sawExtractUnderflow = true;
+        }
+        if (step.action === "underflow" && step.operation?.op === "peek") sawPeekUnderflow = true;
+      }
+    }
+    expect([...seen].sort()).toEqual(
+      [
+        "compare",
+        "extract-min",
+        "insert",
+        "last-to-root",
+        "peek",
+        "start",
+        "swap",
+        "underflow",
+      ].sort(),
+    );
+    expect(sawSiftUpCompare).toBe(true);
+    expect(sawSiftUpStay).toBe(true);
+    expect(sawSiftUpSwap).toBe(true);
+    expect(sawChildrenCompare).toBe(true);
+    expect(sawEqualChildren).toBe(true);
+    expect(sawSiftDownCompare).toBe(true);
+    expect(sawSiftDownStay).toBe(true);
+    expect(sawEqualChild).toBe(true);
+    expect(sawSiftDownSwap).toBe(true);
+    expect(sawExtractUnderflow).toBe(true);
+    expect(sawPeekUnderflow).toBe(true);
+    expect(siftUpLine).not.toBeNull();
+    expect(childrenLine).not.toBeNull();
+    expect(siftDownLine).not.toBeNull();
+    expect(siftUpSwapLine).not.toBeNull();
+    expect(siftDownSwapLine).not.toBeNull();
+    expect(new Set([siftUpLine, childrenLine, siftDownLine]).size).toBe(3);
+    expect(siftUpSwapLine).not.toBe(siftDownSwapLine);
   });
 });
 

@@ -1,4 +1,4 @@
-import { bstSteps, type BstOperation, type BstStep } from "./algorithms/bst.ts";
+import { BST_CODE, bstSteps, type BstOperation, type BstStep } from "./algorithms/bst.ts";
 import {
   bstFrame,
   bstNodeLabel,
@@ -6,6 +6,7 @@ import {
   BST_NODE_RADIUS,
   type BstFrame,
 } from "./bst-layout.ts";
+import { createCodePanel } from "./code-panel.ts";
 import { parseBstOperations } from "./parse-bst-ops.ts";
 import { createPlayback } from "./playback.ts";
 
@@ -97,11 +98,13 @@ export function mountBst(stage: HTMLElement): () => void {
     legendItem("is-missing", "missing"),
   );
 
+  const code = createCodePanel(BST_CODE);
+
   const message = document.createElement("p");
   message.className = "message";
   message.setAttribute("aria-live", "polite");
 
-  stage.append(heading, intro, form, error, toolbar, scene, legend, message);
+  stage.append(heading, intro, form, error, toolbar, scene, legend, code.element, message);
 
   let steps: BstStep[] = [];
   const playback = createPlayback();
@@ -134,6 +137,7 @@ export function mountBst(stage: HTMLElement): () => void {
       canvas.replaceChildren();
       result.textContent = "";
       result.classList.remove("is-missing");
+      code.setLine(null);
       message.textContent = "";
       return;
     }
@@ -142,6 +146,7 @@ export function mountBst(stage: HTMLElement): () => void {
     error.textContent = "";
     progress.textContent = `Step ${playback.index + 1} of ${playback.length}`;
     message.textContent = current.message;
+    code.setLine(current.line);
     const frame = bstFrame(current);
     canvas.classList.toggle("is-missing", frame.missing);
     canvas.classList.toggle("is-empty", frame.empty);

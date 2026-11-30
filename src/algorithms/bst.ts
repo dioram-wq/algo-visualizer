@@ -1,3 +1,5 @@
+import { codeLine, type CodeListing, type CodeStep } from "../code-panel.ts";
+
 export type BstOperation =
   | { readonly op: "insert"; readonly value: number }
   | { readonly op: "search"; readonly value: number };
@@ -16,6 +18,62 @@ export type BstRelation = "less" | "greater" | "equal";
 
 export type BstSide = "left" | "right";
 
+/**
+ * Short binary search tree pseudocode for insert and search.
+ * Start is the empty tree. Insert writes the root when the tree is empty,
+ * then compares, goes left or right, and inserts when the next child is
+ * missing. An equal value is a duplicate and is not inserted. Search uses
+ * the same walk: an empty tree and a missing child are different not-found
+ * lines, and an equal value returns the node. Insert and search each have
+ * their own compare, go-left, and go-right lines. A root insert and a child
+ * insert are different lines. The procedure headers sit between those lines.
+ */
+export const BST_CODE: CodeListing = {
+  lines: Object.freeze([
+    "start with an empty tree",
+    "insert(x)",
+    "    root <- node",
+    "    if insert then compare x with the node",
+    "    if insert then go left",
+    "    if insert then go right",
+    "    insert the node",
+    "    the duplicate is not inserted",
+    "search(x)",
+    "    if search and the tree is empty then not found",
+    "    if search then compare x with the node",
+    "    if search then go left",
+    "    if search then go right",
+    "    return the node",
+    "    if search and the child is missing then not found",
+  ]),
+};
+
+const BST_START_LINE = 0;
+
+/** The write that makes the first value the root. */
+const BST_ROOT_INSERT_LINE = 2;
+
+const BST_INSERT_LINE = {
+  compare: 3,
+  "go-left": 4,
+  "go-right": 5,
+  insert: 6,
+  duplicate: 7,
+} as const satisfies Record<"compare" | "go-left" | "go-right" | "insert" | "duplicate", number>;
+
+/** The miss check for a search of an empty tree. */
+const BST_EMPTY_SEARCH_LINE = 9;
+
+const BST_SEARCH_LINE = {
+  compare: 10,
+  "go-left": 11,
+  "go-right": 12,
+  found: 13,
+} as const satisfies Record<"compare" | "go-left" | "go-right" | "found", number>;
+
+/** The miss check when a search falls off a missing child. */
+const BST_SEARCH_MISS_LINE = 14;
+
 export interface BstNode {
   /** Stable id assigned at insertion, starting at 1. */
   readonly id: number;
@@ -28,7 +86,7 @@ export interface BstNode {
   readonly right: number | null;
 }
 
-export interface BstStep {
+export interface BstStep extends CodeStep {
   /** Nodes after this step, in insertion order. */
   readonly nodes: readonly BstNode[];
   readonly action: BstAction;
@@ -50,6 +108,8 @@ export interface BstStep {
    * Null for the root insert and for steps that do not choose a side.
    */
   readonly side: BstSide | null;
+  /** 0-based index into `BST_CODE.lines`. */
+  readonly line: number;
   readonly message: string;
 }
 
@@ -229,8 +289,50 @@ function step(
     nodeId,
     relation,
     side,
+    line: codeLine(BST_CODE, lineFor(action, operation, nodeId, side)),
     message: describe(nodes, action, value, nodeId, relation, side),
   };
+}
+
+/**
+ * Insert and search highlight different copies of the shared walk.
+ * A root insert and a child insert are different lines, and an empty-tree
+ * miss and a missing-child miss are different lines.
+ */
+function lineFor(
+  action: BstAction,
+  operation: BstOperation | null,
+  nodeId: number | null,
+  side: BstSide | null,
+): number {
+  if (action === "start") return BST_START_LINE;
+  if (operation?.op === "insert") return insertLine(action, side);
+  if (operation?.op === "search") return searchLine(action, nodeId);
+  throw new RangeError("A binary search tree step is missing its operation.");
+}
+
+function insertLine(action: BstAction, side: BstSide | null): number {
+  if (action === "insert" && side === null) return BST_ROOT_INSERT_LINE;
+  if (
+    action === "compare" ||
+    action === "go-left" ||
+    action === "go-right" ||
+    action === "insert" ||
+    action === "duplicate"
+  ) {
+    return BST_INSERT_LINE[action];
+  }
+  throw new RangeError("An insert step has an unexpected action.");
+}
+
+function searchLine(action: BstAction, nodeId: number | null): number {
+  if (action === "not-found") {
+    return nodeId === null ? BST_EMPTY_SEARCH_LINE : BST_SEARCH_MISS_LINE;
+  }
+  if (action === "compare" || action === "go-left" || action === "go-right" || action === "found") {
+    return BST_SEARCH_LINE[action];
+  }
+  throw new RangeError("A search step has an unexpected action.");
 }
 
 function describe(

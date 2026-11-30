@@ -242,6 +242,7 @@ describe("bstFrame", () => {
       nodeId: 9,
       relation: "equal",
       side: null,
+      line: 0,
       message: "Compare 1 with 1. The values are equal.",
     };
     expect(() => bstFrame(broken)).toThrow(/missing node/);

@@ -265,6 +265,7 @@ describe("heapFrame", () => {
       other: 0,
       relation: "greater",
       against: "parent",
+      line: 0,
       message: "Compare 2 with 1.",
     };
     expect(() => heapFrame(missing)).toThrow(/missing index/);
@@ -278,6 +279,7 @@ describe("heapFrame", () => {
       other: 2,
       relation: "less",
       against: "parent",
+      line: 0,
       message: "Compare the children.",
     };
     expect(() => heapFrame(siblings)).toThrow(/parent and child/);
@@ -291,6 +293,7 @@ describe("heapFrame", () => {
       other: null,
       relation: null,
       against: null,
+      line: 0,
       message: "Insert 2.",
     };
     expect(() => heapFrame(misplaced)).toThrow(/last index/);

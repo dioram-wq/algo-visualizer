@@ -1,4 +1,4 @@
-import { heapSteps, type HeapOperation, type HeapStep } from "./algorithms/heap.ts";
+import { HEAP_CODE, heapSteps, type HeapOperation, type HeapStep } from "./algorithms/heap.ts";
 import {
   heapFrame,
   heapNodeLabel,
@@ -7,6 +7,7 @@ import {
   type HeapFrame,
   type HeapMark,
 } from "./heap-layout.ts";
+import { createCodePanel } from "./code-panel.ts";
 import { parseNumberList } from "./parse-numbers.ts";
 import { parseHeapOperations } from "./parse-heap-ops.ts";
 import { createPlayback } from "./playback.ts";
@@ -115,11 +116,13 @@ export function mountHeap(stage: HTMLElement): () => void {
     legendItem("is-underflow", "underflow"),
   );
 
+  const code = createCodePanel(HEAP_CODE);
+
   const message = document.createElement("p");
   message.className = "message";
   message.setAttribute("aria-live", "polite");
 
-  stage.append(heading, intro, form, error, toolbar, scene, arraySection, legend, message);
+  stage.append(heading, intro, form, error, toolbar, scene, arraySection, legend, code.element, message);
 
   let steps: HeapStep[] = [];
   const playback = createPlayback();
@@ -156,6 +159,7 @@ export function mountHeap(stage: HTMLElement): () => void {
       arrayCaption.hidden = true;
       cells.setAttribute("aria-label", "Heap array");
       cells.replaceChildren();
+      code.setLine(null);
       message.textContent = "";
       return;
     }
@@ -164,6 +168,7 @@ export function mountHeap(stage: HTMLElement): () => void {
     error.textContent = "";
     progress.textContent = `Step ${playback.index + 1} of ${playback.length}`;
     message.textContent = current.message;
+    code.setLine(current.line);
     const frame = heapFrame(current);
     canvas.classList.toggle("is-underflow", frame.underflow);
     canvas.classList.toggle("is-empty", frame.empty);

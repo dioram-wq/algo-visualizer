@@ -10,6 +10,7 @@ import {
   insertionSortSteps,
   type InsertionSortAction,
 } from "./insertion-sort.ts";
+import { BST_CODE, bstSteps, type BstAction, type BstOperation, type BstStep } from "./bst.ts";
 import {
   LINKED_LIST_CODE,
   linkedListSteps,
@@ -104,6 +105,27 @@ const LINKED_LIST_TEXT: Record<Exclude<LinkedListAction, "not-found">, string> =
 const LINKED_LIST_SEARCH_MISS = "    if search and x is missing then not found";
 const LINKED_LIST_DELETE_MISS = "    if delete and x is missing then not found";
 
+const BST_START = "start with an empty tree";
+const BST_ROOT_INSERT = "    root <- node";
+
+const BST_INSERT_TEXT: Record<"compare" | "go-left" | "go-right" | "insert" | "duplicate", string> = {
+  compare: "    if insert then compare x with the node",
+  "go-left": "    if insert then go left",
+  "go-right": "    if insert then go right",
+  insert: "    insert the node",
+  duplicate: "    the duplicate is not inserted",
+};
+
+const BST_SEARCH_TEXT: Record<"compare" | "go-left" | "go-right" | "found", string> = {
+  compare: "    if search then compare x with the node",
+  "go-left": "    if search then go left",
+  "go-right": "    if search then go right",
+  found: "    return the node",
+};
+
+const BST_EMPTY_MISS = "    if search and the tree is empty then not found";
+const BST_SEARCH_MISS = "    if search and the child is missing then not found";
+
 /** A scan swap leaves the pivot at the end. Seating it records the pivot on the left. */
 function quickSortLineText(step: QuickSortStep): string {
   if (step.action === "swap" && step.pivot !== null && step.pivot === step.left) {
@@ -140,6 +162,43 @@ function linkedListLineText(step: LinkedListStep): string {
     throw new Error("A not-found step is missing its operation.");
   }
   return LINKED_LIST_TEXT[step.action];
+}
+
+/**
+ * Insert and search use different lines for the shared walk. A root insert
+ * and a child insert are different lines, and an empty-tree miss and a
+ * missing-child miss are different lines.
+ */
+function bstLineText(step: BstStep): string {
+  if (step.action === "start") return BST_START;
+  if (step.operation?.op === "insert") {
+    if (step.action === "insert" && step.side === null) return BST_ROOT_INSERT;
+    if (
+      step.action === "compare" ||
+      step.action === "go-left" ||
+      step.action === "go-right" ||
+      step.action === "insert" ||
+      step.action === "duplicate"
+    ) {
+      return BST_INSERT_TEXT[step.action];
+    }
+    throw new Error("An insert step has an unexpected action.");
+  }
+  if (step.operation?.op === "search") {
+    if (step.action === "not-found") {
+      return step.nodeId === null ? BST_EMPTY_MISS : BST_SEARCH_MISS;
+    }
+    if (
+      step.action === "compare" ||
+      step.action === "go-left" ||
+      step.action === "go-right" ||
+      step.action === "found"
+    ) {
+      return BST_SEARCH_TEXT[step.action];
+    }
+    throw new Error("A search step has an unexpected action.");
+  }
+  throw new Error("A binary search tree step is missing its operation.");
 }
 
 function expectLine(listing: CodeListing, line: number, text: string) {
@@ -724,6 +783,183 @@ describe("linked list step lines", () => {
     expect(sawDelete).toBe(true);
     expect(sawSearchMiss).toBe(true);
     expect(sawDeleteMiss).toBe(true);
+  });
+});
+
+describe("binary search tree step lines", () => {
+  it("lists the pseudocode the panel shows", () => {
+    expect([...BST_CODE.lines]).toEqual([
+      "start with an empty tree",
+      "insert(x)",
+      "    root <- node",
+      "    if insert then compare x with the node",
+      "    if insert then go left",
+      "    if insert then go right",
+      "    insert the node",
+      "    the duplicate is not inserted",
+      "search(x)",
+      "    if search and the tree is empty then not found",
+      "    if search then compare x with the node",
+      "    if search then go left",
+      "    if search then go right",
+      "    return the node",
+      "    if search and the child is missing then not found",
+    ]);
+  });
+
+  it("points a root insert, each comparison, each move, a child insert, and a duplicate at their lines", () => {
+    const steps = bstSteps([
+      { op: "insert", value: 8 },
+      { op: "insert", value: 3 },
+      { op: "insert", value: 10 },
+      { op: "insert", value: 1 },
+      { op: "insert", value: 6 },
+      { op: "insert", value: 14 },
+      { op: "insert", value: 3 },
+    ]);
+    expect(steps.map((step) => step.action)).toEqual([
+      "start",
+      "insert",
+      "compare",
+      "insert",
+      "compare",
+      "insert",
+      "compare",
+      "go-left",
+      "compare",
+      "insert",
+      "compare",
+      "go-left",
+      "compare",
+      "insert",
+      "compare",
+      "go-right",
+      "compare",
+      "insert",
+      "compare",
+      "go-left",
+      "compare",
+      "duplicate",
+    ]);
+    const root = steps[1];
+    const child = steps.find((step) => step.action === "insert" && step.side !== null);
+    expect(root?.side).toBeNull();
+    expect(child).toBeDefined();
+    for (const step of steps) {
+      expectLine(BST_CODE, step.line, bstLineText(step));
+    }
+    expect(root?.line).not.toBe(child?.line);
+  });
+
+  it("points a search hit, an empty-tree miss, and a missing-child miss at different lines", () => {
+    const empty = bstSteps([{ op: "search", value: 4 }]);
+    expect(empty.map((step) => step.action)).toEqual(["start", "not-found"]);
+    expect(empty[1]?.nodeId).toBeNull();
+
+    const steps = bstSteps([
+      { op: "insert", value: 8 },
+      { op: "insert", value: 3 },
+      { op: "search", value: 3 },
+      { op: "search", value: 9 },
+      { op: "search", value: 1 },
+    ]);
+    expect(steps.map((step) => step.action)).toEqual([
+      "start",
+      "insert",
+      "compare",
+      "insert",
+      "compare",
+      "go-left",
+      "compare",
+      "found",
+      "compare",
+      "not-found",
+      "compare",
+      "go-left",
+      "compare",
+      "not-found",
+    ]);
+    const found = steps.find((step) => step.action === "found");
+    const fellOff = steps.filter((step) => step.action === "not-found");
+    expect(found?.operation).toEqual({ op: "search", value: 3 });
+    expect(fellOff.map((step) => step.side)).toEqual(["right", "left"]);
+    for (const step of [...empty, ...steps]) {
+      expectLine(BST_CODE, step.line, bstLineText(step));
+    }
+    expect(empty[1]?.line).not.toBe(fellOff[0]?.line);
+    expect(empty[1]?.line).not.toBe(fellOff[1]?.line);
+    const insertCompare = steps.find((step) => step.action === "compare" && step.operation?.op === "insert");
+    const searchCompare = steps.find((step) => step.action === "compare" && step.operation?.op === "search");
+    expect(insertCompare?.line).not.toBe(searchCompare?.line);
+  });
+
+  it("points an empty operation list at the start line", () => {
+    const steps = bstSteps([]);
+    expect(steps).toHaveLength(1);
+    expect(steps[0]?.action).toBe("start");
+    expectLine(BST_CODE, steps[0]?.line ?? -1, BST_START);
+  });
+
+  it("keeps every action inside the listing", () => {
+    const scripts: readonly (readonly BstOperation[])[] = [
+      [],
+      [{ op: "search", value: 4 }],
+      [{ op: "insert", value: 4 }],
+      [
+        { op: "insert", value: 8 },
+        { op: "search", value: 9 },
+        { op: "search", value: 2 },
+      ],
+      [
+        { op: "insert", value: 8 },
+        { op: "insert", value: 3 },
+        { op: "insert", value: 10 },
+        { op: "insert", value: 1 },
+        { op: "insert", value: 6 },
+        { op: "insert", value: 14 },
+        { op: "insert", value: 3 },
+        { op: "insert", value: 8 },
+        { op: "search", value: 6 },
+        { op: "search", value: 7 },
+        { op: "search", value: 14 },
+      ],
+    ];
+    const seen = new Set<BstAction>();
+    let sawRootInsert = false;
+    let sawChildInsert = false;
+    let sawInsertGoLeft = false;
+    let sawInsertGoRight = false;
+    let sawSearchGoLeft = false;
+    let sawSearchGoRight = false;
+    let sawEmptyMiss = false;
+    let sawChildMiss = false;
+    for (const operations of scripts) {
+      const steps = bstSteps(operations);
+      expect(steps.length).toBeGreaterThan(0);
+      for (const step of steps) {
+        expectLine(BST_CODE, step.line, bstLineText(step));
+        seen.add(step.action);
+        if (step.action === "insert" && step.side === null) sawRootInsert = true;
+        if (step.action === "insert" && step.side !== null) sawChildInsert = true;
+        if (step.action === "go-left" && step.operation?.op === "insert") sawInsertGoLeft = true;
+        if (step.action === "go-right" && step.operation?.op === "insert") sawInsertGoRight = true;
+        if (step.action === "go-left" && step.operation?.op === "search") sawSearchGoLeft = true;
+        if (step.action === "go-right" && step.operation?.op === "search") sawSearchGoRight = true;
+        if (step.action === "not-found" && step.nodeId === null) sawEmptyMiss = true;
+        if (step.action === "not-found" && step.nodeId !== null) sawChildMiss = true;
+      }
+    }
+    expect([...seen].sort()).toEqual(
+      ["compare", "duplicate", "found", "go-left", "go-right", "insert", "not-found", "start"].sort(),
+    );
+    expect(sawRootInsert).toBe(true);
+    expect(sawChildInsert).toBe(true);
+    expect(sawInsertGoLeft).toBe(true);
+    expect(sawInsertGoRight).toBe(true);
+    expect(sawSearchGoLeft).toBe(true);
+    expect(sawSearchGoRight).toBe(true);
+    expect(sawEmptyMiss).toBe(true);
+    expect(sawChildMiss).toBe(true);
   });
 });
 

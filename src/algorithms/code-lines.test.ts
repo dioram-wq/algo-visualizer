@@ -19,6 +19,14 @@ import {
   type HeapStep,
 } from "./heap.ts";
 import {
+  GRID_BFS_CODE,
+  gridBfsSteps,
+  type GridBfsAction,
+  type GridBfsStep,
+  type GridCell,
+  type GridPoint,
+} from "./grid-bfs.ts";
+import {
   LINKED_LIST_CODE,
   linkedListSteps,
   type LinkedListAction,
@@ -149,6 +157,15 @@ const HEAP_SIFT_DOWN_SWAP = "        swap parent with that child";
 const HEAP_EXTRACT_UNDERFLOW = "    if extract-min and the heap is empty then underflow";
 const HEAP_PEEK_UNDERFLOW = "    if peek and the heap is empty then underflow";
 
+const GRID_BFS_TEXT: Record<Exclude<GridBfsAction, "enqueue">, string> = {
+  visit: "        dequeue the front",
+  found: "        if the cell is the goal then return the shortest path",
+  "no-path": "    there is no path",
+};
+
+const GRID_BFS_START_ENQUEUE = "    enqueue the start";
+const GRID_BFS_NEIGHBOR_ENQUEUE = "            enqueue that neighbor";
+
 /** A scan swap leaves the pivot at the end. Seating it records the pivot on the left. */
 function quickSortLineText(step: QuickSortStep): string {
   if (step.action === "swap" && step.pivot !== null && step.pivot === step.left) {
@@ -247,6 +264,28 @@ function heapLineText(step: HeapStep): string {
     throw new Error("A swap step is missing its direction.");
   }
   return HEAP_TEXT[step.action];
+}
+
+/** The opening enqueue and a later neighbor are different lines of the same action. */
+function gridBfsLineText(step: GridBfsStep): string {
+  if (step.action === "enqueue") {
+    return step.visited.length === 0 ? GRID_BFS_START_ENQUEUE : GRID_BFS_NEIGHBOR_ENQUEUE;
+  }
+  return GRID_BFS_TEXT[step.action];
+}
+
+function gridCells(rows: readonly string[]): GridCell[][] {
+  return rows.map((row) =>
+    [...row].map((symbol) => {
+      if (symbol === ".") return "open";
+      if (symbol === "#") return "wall";
+      throw new Error(`Unexpected grid symbol ${symbol}.`);
+    }),
+  );
+}
+
+function gridAt(row: number, column: number): GridPoint {
+  return { row, column };
 }
 
 function expectLine(listing: CodeListing, line: number, text: string) {
@@ -1234,6 +1273,146 @@ describe("binary min-heap step lines", () => {
     expect(siftDownSwapLine).not.toBeNull();
     expect(new Set([siftUpLine, childrenLine, siftDownLine]).size).toBe(3);
     expect(siftUpSwapLine).not.toBe(siftDownSwapLine);
+  });
+});
+
+describe("grid breadth-first search step lines", () => {
+  it("lists the pseudocode the panel shows", () => {
+    expect([...GRID_BFS_CODE.lines]).toEqual([
+      "breadth-first search(start, goal)",
+      "    enqueue the start",
+      "    while the queue is not empty",
+      "        dequeue the front",
+      "        if the cell is the goal then return the shortest path",
+      "        for each open neighbor not yet seen",
+      "            enqueue that neighbor",
+      "    there is no path",
+    ]);
+  });
+
+  it("points the opening enqueue, each visit, and each neighbor enqueue at their lines", () => {
+    const steps = gridBfsSteps(gridCells(["...", "..."]), gridAt(0, 0), gridAt(0, 2));
+    expect(steps.map((step) => step.action)).toEqual([
+      "enqueue",
+      "visit",
+      "enqueue",
+      "enqueue",
+      "visit",
+      "enqueue",
+      "enqueue",
+      "visit",
+      "found",
+    ]);
+    const opening = steps[0];
+    const neighbor = steps.find((step) => step.action === "enqueue" && step.visited.length > 0);
+    expect(opening?.visited).toEqual([]);
+    expect(opening?.line).not.toBe(neighbor?.line);
+    const visits = steps.filter((step) => step.action === "visit");
+    expect(visits.length).toBeGreaterThan(1);
+    expect(new Set(visits.map((step) => step.line)).size).toBe(1);
+    const neighbors = steps.filter((step) => step.action === "enqueue" && step.visited.length > 0);
+    expect(neighbors.length).toBeGreaterThan(1);
+    expect(new Set(neighbors.map((step) => step.line)).size).toBe(1);
+    for (const step of steps) {
+      expectLine(GRID_BFS_CODE, step.line, gridBfsLineText(step));
+    }
+  });
+
+  it("points dequeuing the goal at the found line, including when the start is the goal", () => {
+    const across = gridBfsSteps(gridCells([".."]), gridAt(0, 0), gridAt(0, 1));
+    expect(across.map((step) => step.action)).toEqual(["enqueue", "visit", "enqueue", "found"]);
+    const same = gridBfsSteps([["open"]], gridAt(0, 0), gridAt(0, 0));
+    expect(same.map((step) => step.action)).toEqual(["enqueue", "found"]);
+    expect(same.some((step) => step.action === "visit")).toBe(false);
+    for (const step of [...across, ...same]) {
+      expectLine(GRID_BFS_CODE, step.line, gridBfsLineText(step));
+    }
+    const acrossFound = across.at(-1);
+    const sameFound = same.at(-1);
+    expect(acrossFound?.action).toBe("found");
+    expect(sameFound?.action).toBe("found");
+    expect(acrossFound?.line).toBe(sameFound?.line);
+    expect(across.find((step) => step.action === "visit")?.line).not.toBe(acrossFound?.line);
+    expect(same[0]?.line).not.toBe(sameFound?.line);
+  });
+
+  it("points an empty frontier at the no-path line", () => {
+    const blocked = gridBfsSteps(gridCells([".#", "#."]), gridAt(0, 0), gridAt(1, 1));
+    const region = gridBfsSteps(gridCells(["..#", "###", "..."]), gridAt(0, 0), gridAt(2, 2));
+    expect(blocked.map((step) => step.action)).toEqual(["enqueue", "visit", "no-path"]);
+    expect(region.map((step) => step.action)).toEqual(["enqueue", "visit", "enqueue", "visit", "no-path"]);
+    for (const step of [...blocked, ...region]) {
+      expectLine(GRID_BFS_CODE, step.line, gridBfsLineText(step));
+    }
+    expect(blocked.at(-1)?.line).toBe(region.at(-1)?.line);
+    expect(blocked.find((step) => step.action === "visit")?.line).not.toBe(blocked.at(-1)?.line);
+    expect(region.find((step) => step.action === "enqueue" && step.visited.length > 0)?.line).not.toBe(
+      region.at(-1)?.line,
+    );
+  });
+
+  it("keeps every action inside the listing", () => {
+    const scripts: { grid: readonly (readonly GridCell[])[]; start: GridPoint; goal: GridPoint }[] = [
+      { grid: [["open"]], start: gridAt(0, 0), goal: gridAt(0, 0) },
+      { grid: gridCells([".#", "#."]), start: gridAt(0, 0), goal: gridAt(1, 1) },
+      { grid: gridCells(["..#", "###", "..."]), start: gridAt(0, 0), goal: gridAt(2, 2) },
+      { grid: gridCells(["...", "..."]), start: gridAt(0, 0), goal: gridAt(0, 2) },
+      { grid: gridCells(["##.", ".#.", "..."]), start: gridAt(1, 0), goal: gridAt(0, 2) },
+      { grid: gridCells([".", "."]), start: gridAt(1, 0), goal: gridAt(0, 0) },
+      { grid: gridCells([".."]), start: gridAt(0, 1), goal: gridAt(0, 0) },
+      { grid: gridCells(["...", "...", "..."]), start: gridAt(1, 1), goal: gridAt(1, 1) },
+    ];
+    const seen = new Set<GridBfsAction>();
+    let sawStartEnqueue = false;
+    let sawNeighborEnqueue = false;
+    let sawVisit = false;
+    let sawFound = false;
+    let sawNoPath = false;
+    let startLine: number | null = null;
+    let neighborLine: number | null = null;
+    let visitLine: number | null = null;
+    let foundLine: number | null = null;
+    let noPathLine: number | null = null;
+    for (const script of scripts) {
+      const steps = gridBfsSteps(script.grid, script.start, script.goal);
+      expect(steps.length).toBeGreaterThan(0);
+      for (const step of steps) {
+        expectLine(GRID_BFS_CODE, step.line, gridBfsLineText(step));
+        seen.add(step.action);
+        if (step.action === "enqueue" && step.visited.length === 0) {
+          sawStartEnqueue = true;
+          startLine = step.line;
+        }
+        if (step.action === "enqueue" && step.visited.length > 0) {
+          sawNeighborEnqueue = true;
+          neighborLine = step.line;
+        }
+        if (step.action === "visit") {
+          sawVisit = true;
+          visitLine = step.line;
+        }
+        if (step.action === "found") {
+          sawFound = true;
+          foundLine = step.line;
+        }
+        if (step.action === "no-path") {
+          sawNoPath = true;
+          noPathLine = step.line;
+        }
+      }
+    }
+    expect([...seen].sort()).toEqual(["enqueue", "found", "no-path", "visit"]);
+    expect(sawStartEnqueue).toBe(true);
+    expect(sawNeighborEnqueue).toBe(true);
+    expect(sawVisit).toBe(true);
+    expect(sawFound).toBe(true);
+    expect(sawNoPath).toBe(true);
+    expect(startLine).not.toBeNull();
+    expect(neighborLine).not.toBeNull();
+    expect(visitLine).not.toBeNull();
+    expect(foundLine).not.toBeNull();
+    expect(noPathLine).not.toBeNull();
+    expect(new Set([startLine, neighborLine, visitLine, foundLine, noPathLine]).size).toBe(5);
   });
 });
 

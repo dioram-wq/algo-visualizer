@@ -1,5 +1,12 @@
-import { gridBfsSteps, type GridBfsStep, type GridCell, type GridPoint } from "./algorithms/grid-bfs.ts";
+import {
+  GRID_BFS_CODE,
+  gridBfsSteps,
+  type GridBfsStep,
+  type GridCell,
+  type GridPoint,
+} from "./algorithms/grid-bfs.ts";
 import { gridDfsSteps, type GridDfsStep } from "./algorithms/grid-dfs.ts";
+import { createCodePanel, type CodeListing } from "./code-panel.ts";
 import {
   gridBoardLabel,
   gridCellLabel,
@@ -35,6 +42,8 @@ interface GridCaptionStep {
   readonly message: string;
   readonly action: GridBfsStep["action"] | GridDfsStep["action"];
   readonly path: readonly GridPoint[];
+  /** Present on a search that has a code listing. */
+  readonly line?: number;
 }
 
 interface GridPlayer<Step extends GridCaptionStep> {
@@ -47,6 +56,8 @@ interface GridPlayer<Step extends GridCaptionStep> {
     goal: GridPoint,
   ) => Step[];
   readonly frame: (step: Step) => GridFrame;
+  /** Pseudocode for this search, or null when the generator does not record a line yet. */
+  readonly code: CodeListing | null;
 }
 
 /** Mount the grid breadth-first search player. The returned function stops its timer and key handling. */
@@ -57,6 +68,7 @@ export function mountGridBfs(stage: HTMLElement): () => void {
     intro: BFS_INTRO,
     run: gridBfsSteps,
     frame: gridFrame,
+    code: GRID_BFS_CODE,
   });
 }
 
@@ -68,6 +80,7 @@ export function mountGridDfs(stage: HTMLElement): () => void {
     intro: DFS_INTRO,
     run: gridDfsSteps,
     frame: gridDfsFrame,
+    code: null,
   });
 }
 
@@ -138,11 +151,14 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
     legend.append(legendItem(`is-${item.shade}`, item.text));
   }
 
+  const code = player.code === null ? null : createCodePanel(player.code);
+
   const message = document.createElement("p");
   message.className = "message";
   message.setAttribute("aria-live", "polite");
 
-  stage.append(heading, intro, form, error, toolbar, scene, legend, message);
+  if (code === null) stage.append(heading, intro, form, error, toolbar, scene, legend, message);
+  else stage.append(heading, intro, form, error, toolbar, scene, legend, code.element, message);
 
   let steps: Step[] = [];
   const playback = createPlayback();
@@ -174,6 +190,7 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
       board.replaceChildren();
       result.textContent = "";
       result.classList.remove("is-blocked");
+      code?.setLine(null);
       message.textContent = "";
       return;
     }
@@ -182,6 +199,7 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
     error.textContent = "";
     progress.textContent = `Step ${playback.index + 1} of ${playback.length}`;
     message.textContent = current.message;
+    code?.setLine(current.line ?? null);
     const frame = player.frame(current);
     board.classList.toggle("is-blocked", frame.blocked);
     board.setAttribute("aria-label", gridBoardLabel(frame, player.kind));

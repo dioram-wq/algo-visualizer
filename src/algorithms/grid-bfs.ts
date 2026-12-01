@@ -1,3 +1,5 @@
+import { codeLine, type CodeListing, type CodeStep } from "../code-panel.ts";
+
 export type GridCell = "open" | "wall";
 
 export interface GridPoint {
@@ -7,7 +9,42 @@ export interface GridPoint {
 
 export type GridBfsAction = "enqueue" | "visit" | "found" | "no-path";
 
-export interface GridBfsStep {
+/**
+ * Short grid breadth-first search pseudocode.
+ * The search enqueues the start, then dequeues the front of the queue.
+ * Dequeuing the goal returns a shortest path. Otherwise each open neighbor
+ * that has not been seen is enqueued, looking up, then right, then down,
+ * then left. An empty queue means there is no path. The opening enqueue
+ * and a later neighbor are different lines, and dequeuing the goal is a
+ * different line from dequeuing any other cell. The procedure headers sit
+ * between those lines.
+ */
+export const GRID_BFS_CODE: CodeListing = {
+  lines: Object.freeze([
+    "breadth-first search(start, goal)",
+    "    enqueue the start",
+    "    while the queue is not empty",
+    "        dequeue the front",
+    "        if the cell is the goal then return the shortest path",
+    "        for each open neighbor not yet seen",
+    "            enqueue that neighbor",
+    "    there is no path",
+  ]),
+};
+
+const GRID_BFS_LINE = {
+  visit: 3,
+  found: 4,
+  "no-path": 7,
+} as const satisfies Record<Exclude<GridBfsAction, "enqueue">, number>;
+
+/** The opening enqueue, before any cell has been dequeued. */
+const GRID_BFS_START_ENQUEUE_LINE = 1;
+
+/** An open neighbor that has not been seen yet. */
+const GRID_BFS_NEIGHBOR_ENQUEUE_LINE = 6;
+
+export interface GridBfsStep extends CodeStep {
   /** Grid as given, row by column. The same frozen grid on every step. */
   readonly grid: readonly (readonly GridCell[])[];
   readonly start: GridPoint;
@@ -24,6 +61,8 @@ export interface GridBfsStep {
    * Empty on every other step.
    */
   readonly path: readonly GridPoint[];
+  /** 0-based index into `GRID_BFS_CODE.lines`. */
+  readonly line: number;
   readonly message: string;
 }
 
@@ -255,8 +294,20 @@ function step(
     queue,
     visited,
     path,
+    line: codeLine(GRID_BFS_CODE, lineFor(action, visited)),
     message: describe(grid, start, goal, action, cell, queue, visited, path),
   };
+}
+
+/**
+ * The opening enqueue and a later neighbor highlight different lines.
+ * Dequeuing the goal and an empty queue highlight different endings.
+ */
+function lineFor(action: GridBfsAction, visited: readonly GridPoint[]): number {
+  if (action === "enqueue") {
+    return visited.length === 0 ? GRID_BFS_START_ENQUEUE_LINE : GRID_BFS_NEIGHBOR_ENQUEUE_LINE;
+  }
+  return GRID_BFS_LINE[action];
 }
 
 function describe(

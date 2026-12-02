@@ -5,7 +5,7 @@ import {
   type GridCell,
   type GridPoint,
 } from "./algorithms/grid-bfs.ts";
-import { gridDfsSteps, type GridDfsStep } from "./algorithms/grid-dfs.ts";
+import { GRID_DFS_CODE, gridDfsSteps, type GridDfsStep } from "./algorithms/grid-dfs.ts";
 import { createCodePanel, type CodeListing } from "./code-panel.ts";
 import {
   gridBoardLabel,
@@ -80,7 +80,7 @@ export function mountGridDfs(stage: HTMLElement): () => void {
     intro: DFS_INTRO,
     run: gridDfsSteps,
     frame: gridDfsFrame,
-    code: null,
+    code: GRID_DFS_CODE,
   });
 }
 

@@ -1,10 +1,50 @@
+import { codeLine, type CodeListing, type CodeStep } from "../code-panel.ts";
 import type { GridCell, GridPoint } from "./grid-bfs.ts";
 
 export type { GridCell, GridPoint };
 
 export type GridDfsAction = "push" | "visit" | "backtrack" | "found" | "no-path";
 
-export interface GridDfsStep {
+/**
+ * Short grid depth-first search pseudocode.
+ * The search pushes the start, then pops the top of the stack. Popping the
+ * goal returns the path the search followed. Popping a cell that is not a
+ * child of the cell just visited is a backtrack. Otherwise each open
+ * neighbor that has not been seen is pushed, looking up, then right, then
+ * down, then left, so the first of those is popped first. An empty stack
+ * means there is no path. The opening push and a later neighbor are
+ * different lines, popping the goal is a different line from popping any
+ * other cell, and a backtrack is a different line from a visit. The
+ * procedure headers sit between those lines.
+ */
+export const GRID_DFS_CODE: CodeListing = {
+  lines: Object.freeze([
+    "depth-first search(start, goal)",
+    "    push the start",
+    "    while the stack is not empty",
+    "        pop the top",
+    "        if the cell is the goal then return the path",
+    "        if the cell is not a child of the cell just visited then backtrack",
+    "        for each open neighbor not yet seen",
+    "            push that neighbor",
+    "    there is no path",
+  ]),
+};
+
+const GRID_DFS_LINE = {
+  visit: 3,
+  found: 4,
+  backtrack: 5,
+  "no-path": 8,
+} as const satisfies Record<Exclude<GridDfsAction, "push">, number>;
+
+/** The opening push, before any cell has been popped. */
+const GRID_DFS_START_PUSH_LINE = 1;
+
+/** An open neighbor that has not been seen yet. */
+const GRID_DFS_NEIGHBOR_PUSH_LINE = 7;
+
+export interface GridDfsStep extends CodeStep {
   /** Grid as given, row by column. The same frozen grid on every step. */
   readonly grid: readonly (readonly GridCell[])[];
   readonly start: GridPoint;
@@ -24,6 +64,8 @@ export interface GridDfsStep {
    * Empty on every other step. This is the path the search followed.
    */
   readonly path: readonly GridPoint[];
+  /** 0-based index into `GRID_DFS_CODE.lines`. */
+  readonly line: number;
   readonly message: string;
 }
 
@@ -299,8 +341,20 @@ function step(
     stack,
     visited,
     path,
+    line: codeLine(GRID_DFS_CODE, lineFor(action, visited)),
     message: describe(grid, start, goal, action, cell, stack, visited, path, foundByBacktrack),
   };
+}
+
+/**
+ * The opening push and a later neighbor highlight different lines.
+ * Popping the goal, backtracking, and an empty stack highlight different endings.
+ */
+function lineFor(action: GridDfsAction, visited: readonly GridPoint[]): number {
+  if (action === "push") {
+    return visited.length === 0 ? GRID_DFS_START_PUSH_LINE : GRID_DFS_NEIGHBOR_PUSH_LINE;
+  }
+  return GRID_DFS_LINE[action];
 }
 
 function describe(

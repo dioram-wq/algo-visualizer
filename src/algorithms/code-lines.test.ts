@@ -27,6 +27,12 @@ import {
   type GridPoint,
 } from "./grid-bfs.ts";
 import {
+  GRID_DFS_CODE,
+  gridDfsSteps,
+  type GridDfsAction,
+  type GridDfsStep,
+} from "./grid-dfs.ts";
+import {
   LINKED_LIST_CODE,
   linkedListSteps,
   type LinkedListAction,
@@ -166,6 +172,16 @@ const GRID_BFS_TEXT: Record<Exclude<GridBfsAction, "enqueue">, string> = {
 const GRID_BFS_START_ENQUEUE = "    enqueue the start";
 const GRID_BFS_NEIGHBOR_ENQUEUE = "            enqueue that neighbor";
 
+const GRID_DFS_TEXT: Record<Exclude<GridDfsAction, "push">, string> = {
+  visit: "        pop the top",
+  found: "        if the cell is the goal then return the path",
+  backtrack: "        if the cell is not a child of the cell just visited then backtrack",
+  "no-path": "    there is no path",
+};
+
+const GRID_DFS_START_PUSH = "    push the start";
+const GRID_DFS_NEIGHBOR_PUSH = "            push that neighbor";
+
 /** A scan swap leaves the pivot at the end. Seating it records the pivot on the left. */
 function quickSortLineText(step: QuickSortStep): string {
   if (step.action === "swap" && step.pivot !== null && step.pivot === step.left) {
@@ -272,6 +288,14 @@ function gridBfsLineText(step: GridBfsStep): string {
     return step.visited.length === 0 ? GRID_BFS_START_ENQUEUE : GRID_BFS_NEIGHBOR_ENQUEUE;
   }
   return GRID_BFS_TEXT[step.action];
+}
+
+/** The opening push and a later neighbor are different lines of the same action. */
+function gridDfsLineText(step: GridDfsStep): string {
+  if (step.action === "push") {
+    return step.visited.length === 0 ? GRID_DFS_START_PUSH : GRID_DFS_NEIGHBOR_PUSH;
+  }
+  return GRID_DFS_TEXT[step.action];
 }
 
 function gridCells(rows: readonly string[]): GridCell[][] {
@@ -1413,6 +1437,190 @@ describe("grid breadth-first search step lines", () => {
     expect(foundLine).not.toBeNull();
     expect(noPathLine).not.toBeNull();
     expect(new Set([startLine, neighborLine, visitLine, foundLine, noPathLine]).size).toBe(5);
+  });
+});
+
+describe("grid depth-first search step lines", () => {
+  it("lists the pseudocode the panel shows", () => {
+    expect([...GRID_DFS_CODE.lines]).toEqual([
+      "depth-first search(start, goal)",
+      "    push the start",
+      "    while the stack is not empty",
+      "        pop the top",
+      "        if the cell is the goal then return the path",
+      "        if the cell is not a child of the cell just visited then backtrack",
+      "        for each open neighbor not yet seen",
+      "            push that neighbor",
+      "    there is no path",
+    ]);
+  });
+
+  it("points the opening push, each visit, and each neighbor push at their lines", () => {
+    const steps = gridDfsSteps(gridCells(["..", ".."]), gridAt(0, 0), gridAt(1, 1));
+    expect(steps.map((step) => step.action)).toEqual([
+      "push",
+      "visit",
+      "push",
+      "push",
+      "visit",
+      "push",
+      "found",
+    ]);
+    const opening = steps[0];
+    const neighbor = steps.find((step) => step.action === "push" && step.visited.length > 0);
+    expect(opening?.visited).toEqual([]);
+    expect(opening?.line).not.toBe(neighbor?.line);
+    const visits = steps.filter((step) => step.action === "visit");
+    expect(visits.length).toBeGreaterThan(1);
+    expect(new Set(visits.map((step) => step.line)).size).toBe(1);
+    const neighbors = steps.filter((step) => step.action === "push" && step.visited.length > 0);
+    expect(neighbors.length).toBeGreaterThan(1);
+    expect(new Set(neighbors.map((step) => step.line)).size).toBe(1);
+    expect(visits[0]?.line).not.toBe(neighbors[0]?.line);
+    for (const step of steps) {
+      expectLine(GRID_DFS_CODE, step.line, gridDfsLineText(step));
+    }
+  });
+
+  it("points a pop that leaves a dead end at the backtrack line", () => {
+    const steps = gridDfsSteps(gridCells([".#.", "...", "..."]), gridAt(1, 0), gridAt(2, 2));
+    const backtracks = steps.filter((step) => step.action === "backtrack");
+    const visits = steps.filter((step) => step.action === "visit");
+    const neighbors = steps.filter((step) => step.action === "push" && step.visited.length > 0);
+    expect(backtracks.length).toBeGreaterThan(0);
+    expect(visits.length).toBeGreaterThan(0);
+    expect(neighbors.length).toBeGreaterThan(0);
+    expect(new Set(backtracks.map((step) => step.line)).size).toBe(1);
+    expect(backtracks[0]?.line).not.toBe(visits[0]?.line);
+    expect(backtracks[0]?.line).not.toBe(neighbors[0]?.line);
+    expect(steps[0]?.line).not.toBe(backtracks[0]?.line);
+    for (const step of steps) {
+      expectLine(GRID_DFS_CODE, step.line, gridDfsLineText(step));
+    }
+  });
+
+  it("points popping the goal at the found line, including when the start is the goal and when the goal is reached by backtracking", () => {
+    const across = gridDfsSteps(gridCells([".."]), gridAt(0, 0), gridAt(0, 1));
+    expect(across.map((step) => step.action)).toEqual(["push", "visit", "push", "found"]);
+    const same = gridDfsSteps([["open"]], gridAt(0, 0), gridAt(0, 0));
+    expect(same.map((step) => step.action)).toEqual(["push", "found"]);
+    expect(same.some((step) => step.action === "visit")).toBe(false);
+    const returned = gridDfsSteps(gridCells([".#.", "...", "..."]), gridAt(1, 0), gridAt(2, 2));
+    for (const step of [...across, ...same, ...returned]) {
+      expectLine(GRID_DFS_CODE, step.line, gridDfsLineText(step));
+    }
+    const acrossFound = across.at(-1);
+    const sameFound = same.at(-1);
+    const returnedFound = returned.at(-1);
+    expect(acrossFound?.action).toBe("found");
+    expect(sameFound?.action).toBe("found");
+    expect(returnedFound?.action).toBe("found");
+    expect(acrossFound?.message.startsWith("Pop")).toBe(true);
+    expect(sameFound?.message.startsWith("Pop")).toBe(true);
+    expect(returnedFound?.message.startsWith("Backtrack to")).toBe(true);
+    expect(acrossFound?.line).toBe(sameFound?.line);
+    expect(acrossFound?.line).toBe(returnedFound?.line);
+    expect(across.find((step) => step.action === "visit")?.line).not.toBe(acrossFound?.line);
+    expect(returned.find((step) => step.action === "backtrack")?.line).not.toBe(returnedFound?.line);
+    expect(same[0]?.line).not.toBe(sameFound?.line);
+  });
+
+  it("points an empty stack at the no-path line", () => {
+    const blocked = gridDfsSteps(gridCells([".#", "#."]), gridAt(0, 0), gridAt(1, 1));
+    const region = gridDfsSteps(gridCells(["..#", "..#", "##."]), gridAt(1, 0), gridAt(2, 2));
+    expect(blocked.map((step) => step.action)).toEqual(["push", "visit", "no-path"]);
+    expect(region.map((step) => step.action)).toEqual([
+      "push",
+      "visit",
+      "push",
+      "push",
+      "visit",
+      "push",
+      "visit",
+      "backtrack",
+      "no-path",
+    ]);
+    for (const step of [...blocked, ...region]) {
+      expectLine(GRID_DFS_CODE, step.line, gridDfsLineText(step));
+    }
+    expect(blocked.at(-1)?.line).toBe(region.at(-1)?.line);
+    expect(blocked.find((step) => step.action === "visit")?.line).not.toBe(blocked.at(-1)?.line);
+    expect(region.find((step) => step.action === "push" && step.visited.length > 0)?.line).not.toBe(
+      region.at(-1)?.line,
+    );
+    expect(region.find((step) => step.action === "backtrack")?.line).not.toBe(region.at(-1)?.line);
+  });
+
+  it("keeps every action inside the listing", () => {
+    const scripts: { grid: readonly (readonly GridCell[])[]; start: GridPoint; goal: GridPoint }[] = [
+      { grid: [["open"]], start: gridAt(0, 0), goal: gridAt(0, 0) },
+      { grid: gridCells([".#", "#."]), start: gridAt(0, 0), goal: gridAt(1, 1) },
+      { grid: gridCells(["..#", "..#", "##."]), start: gridAt(1, 0), goal: gridAt(2, 2) },
+      { grid: gridCells(["...", "..."]), start: gridAt(0, 0), goal: gridAt(0, 2) },
+      { grid: gridCells([".#.", "...", "..."]), start: gridAt(1, 0), goal: gridAt(2, 2) },
+      { grid: gridCells([".", "."]), start: gridAt(1, 0), goal: gridAt(0, 0) },
+      { grid: gridCells([".."]), start: gridAt(0, 1), goal: gridAt(0, 0) },
+      { grid: gridCells(["...", "...", "..."]), start: gridAt(1, 1), goal: gridAt(1, 1) },
+    ];
+    const seen = new Set<GridDfsAction>();
+    let sawStartPush = false;
+    let sawNeighborPush = false;
+    let sawVisit = false;
+    let sawBacktrack = false;
+    let sawFound = false;
+    let sawNoPath = false;
+    let startLine: number | null = null;
+    let neighborLine: number | null = null;
+    let visitLine: number | null = null;
+    let backtrackLine: number | null = null;
+    let foundLine: number | null = null;
+    let noPathLine: number | null = null;
+    for (const script of scripts) {
+      const steps = gridDfsSteps(script.grid, script.start, script.goal);
+      expect(steps.length).toBeGreaterThan(0);
+      for (const step of steps) {
+        expectLine(GRID_DFS_CODE, step.line, gridDfsLineText(step));
+        seen.add(step.action);
+        if (step.action === "push" && step.visited.length === 0) {
+          sawStartPush = true;
+          startLine = step.line;
+        }
+        if (step.action === "push" && step.visited.length > 0) {
+          sawNeighborPush = true;
+          neighborLine = step.line;
+        }
+        if (step.action === "visit") {
+          sawVisit = true;
+          visitLine = step.line;
+        }
+        if (step.action === "backtrack") {
+          sawBacktrack = true;
+          backtrackLine = step.line;
+        }
+        if (step.action === "found") {
+          sawFound = true;
+          foundLine = step.line;
+        }
+        if (step.action === "no-path") {
+          sawNoPath = true;
+          noPathLine = step.line;
+        }
+      }
+    }
+    expect([...seen].sort()).toEqual(["backtrack", "found", "no-path", "push", "visit"]);
+    expect(sawStartPush).toBe(true);
+    expect(sawNeighborPush).toBe(true);
+    expect(sawVisit).toBe(true);
+    expect(sawBacktrack).toBe(true);
+    expect(sawFound).toBe(true);
+    expect(sawNoPath).toBe(true);
+    expect(startLine).not.toBeNull();
+    expect(neighborLine).not.toBeNull();
+    expect(visitLine).not.toBeNull();
+    expect(backtrackLine).not.toBeNull();
+    expect(foundLine).not.toBeNull();
+    expect(noPathLine).not.toBeNull();
+    expect(new Set([startLine, neighborLine, visitLine, backtrackLine, foundLine, noPathLine]).size).toBe(6);
   });
 });
 

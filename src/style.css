@@ -1195,6 +1195,93 @@ h2 {
   min-height: 1.5em;
 }
 
+.predict-toggle input {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.predict {
+  margin: 18px 0 0;
+  padding: 12px 14px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+}
+
+.predict-prompt {
+  margin: 0;
+  color: var(--muted);
+}
+
+.predict-prompt.is-asking {
+  color: var(--ink);
+}
+
+.predict-options {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.predict-options:empty {
+  display: none;
+}
+
+.predict-options button {
+  font: 16px/1.4 var(--font);
+  text-align: left;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+.predict-options button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.predict-options button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.predict-options button:disabled {
+  cursor: default;
+}
+
+.predict-options button.is-correct {
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.predict-options button.is-wrong {
+  border-color: var(--danger);
+  box-shadow: inset 3px 0 0 var(--danger);
+}
+
+.predict-feedback {
+  margin: 10px 0 0;
+  min-height: 1.5em;
+}
+
+.predict-feedback:empty {
+  display: none;
+}
+
+.predict-feedback.is-correct {
+  color: var(--accent);
+}
+
+.predict-feedback.is-wrong {
+  color: var(--danger);
+}
+
 @media (max-width: 640px) {
   h1 {
     font-size: 34px;

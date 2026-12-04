@@ -4,8 +4,13 @@ import {
   type InsertionSortStep,
 } from "./algorithms/insertion-sort.ts";
 import { createCodePanel } from "./code-panel.ts";
+import {
+  buildInsertionSortQuestion,
+  checkInsertionSortAnswer,
+} from "./insertion-sort-predict.ts";
 import { parseNumberList } from "./parse-numbers.ts";
 import { createPlayback } from "./playback.ts";
+import { createPredictRandom, type PredictQuestion } from "./predict.ts";
 
 const DEFAULT_ARRAY = "5, 2, 4, 6, 1, 3";
 const PLAYBACK_SPEEDS = [
@@ -14,6 +19,11 @@ const PLAYBACK_SPEEDS = [
   { value: 2, label: "2×" },
   { value: 4, label: "4×" },
 ] as const;
+
+interface PredictRound {
+  readonly question: PredictQuestion;
+  readonly verdict: { readonly chosenId: string; readonly correct: boolean } | null;
+}
 
 /** Mount the insertion sort player. The returned function stops its timer and key handling. */
 export function mountInsertionSort(stage: HTMLElement): () => void {
@@ -69,9 +79,15 @@ export function mountInsertionSort(stage: HTMLElement): () => void {
     speedSelect.append(item);
   }
   speedLabel.append(speedSelect);
+  const predictLabel = document.createElement("label");
+  predictLabel.className = "predict-toggle";
+  const predictInput = document.createElement("input");
+  predictInput.type = "checkbox";
+  predictInput.name = "predict";
+  predictLabel.append(predictInput, document.createTextNode("Predict next step"));
   const progress = document.createElement("p");
   progress.className = "progress";
-  toolbar.append(previous, play, next, speedLabel, progress);
+  toolbar.append(previous, play, next, speedLabel, predictLabel, progress);
 
   const bars = document.createElement("div");
   bars.className = "bars";
@@ -92,13 +108,42 @@ export function mountInsertionSort(stage: HTMLElement): () => void {
   message.className = "message";
   message.setAttribute("aria-live", "polite");
 
-  stage.append(heading, intro, form, error, toolbar, bars, legend, code.element, message);
+  const predictPanel = document.createElement("section");
+  predictPanel.className = "predict";
+  predictPanel.hidden = true;
+  const predictPrompt = document.createElement("p");
+  predictPrompt.className = "predict-prompt";
+  const predictOptions = document.createElement("div");
+  predictOptions.className = "predict-options";
+  predictOptions.setAttribute("role", "group");
+  predictOptions.setAttribute("aria-label", "What happens next?");
+  const predictFeedback = document.createElement("p");
+  predictFeedback.className = "predict-feedback";
+  predictFeedback.setAttribute("role", "status");
+  predictPanel.append(predictPrompt, predictOptions, predictFeedback);
+
+  stage.append(
+    heading,
+    intro,
+    form,
+    error,
+    toolbar,
+    bars,
+    legend,
+    predictPanel,
+    code.element,
+    message,
+  );
 
   let steps: InsertionSortStep[] = [];
+  let predictOn = false;
+  let round: PredictRound | null = null;
+  let revealed: PredictRound | null = null;
   const playback = createPlayback();
 
   const showError = (text: string): void => {
     steps = [];
+    round = null;
     playback.pause();
     playback.setLength(0);
     error.hidden = false;
@@ -106,11 +151,93 @@ export function mountInsertionSort(stage: HTMLElement): () => void {
     render();
   };
 
+  const renderPredict = (): void => {
+    const hasSteps = playback.length > 0 && steps.length > 0;
+    predictPanel.hidden = !predictOn || !hasSteps;
+    predictOptions.replaceChildren();
+    predictOptions.setAttribute("aria-label", round?.question.prompt ?? "What happens next?");
+    predictFeedback.textContent = "";
+    predictFeedback.classList.remove("is-correct", "is-wrong");
+    predictPrompt.classList.toggle("is-asking", round !== null);
+
+    if (!predictOn || !hasSteps) {
+      predictPrompt.textContent = "";
+      revealed = null;
+      return;
+    }
+
+    if (!round) {
+      const atEnd = playback.index >= playback.length - 1;
+      predictPrompt.textContent = atEnd
+        ? "This is the last step."
+        : "Press Next to predict the following step.";
+      revealed = null;
+      return;
+    }
+
+    predictPrompt.textContent = round.question.prompt;
+    for (const option of round.question.options) {
+      const button = document.createElement("button");
+      button.type = "button";
+      const chosen = round.verdict?.chosenId === option.id;
+      const isCorrectOption = option.id === round.question.correctId;
+      let text = option.label;
+      if (round.verdict && isCorrectOption) {
+        button.classList.add("is-correct");
+        text = `${option.label} (correct)`;
+      } else if (round.verdict && chosen) {
+        button.classList.add("is-wrong");
+        text = `${option.label} (your guess)`;
+      }
+      button.textContent = text;
+      button.disabled = round.verdict !== null;
+      button.addEventListener("click", () => {
+        answer(option.id);
+      });
+      predictOptions.append(button);
+    }
+
+    if (round.verdict?.correct) {
+      predictFeedback.textContent = "Correct.";
+      predictFeedback.classList.add("is-correct");
+    } else if (round.verdict) {
+      const correctOption = round.question.options.find(
+        (option) => option.id === round?.question.correctId,
+      );
+      predictFeedback.textContent = correctOption
+        ? `Not quite. ${correctOption.label}.`
+        : "Not quite.";
+      predictFeedback.classList.add("is-wrong");
+    }
+
+    if (round !== revealed) {
+      revealed = round;
+      revealPredict();
+    }
+  };
+
+  /** Keep the bars and the question on screen together. */
+  const revealPredict = (): void => {
+    const margin = 16;
+    const barsRect = bars.getBoundingClientRect();
+    const panelRect = predictPanel.getBoundingClientRect();
+    const top = Math.min(barsRect.top, panelRect.top);
+    const bottom = Math.max(barsRect.bottom, panelRect.bottom);
+    const height = bottom - top;
+    const viewHeight = window.innerHeight;
+    const idealTop = height + margin * 2 <= viewHeight ? (viewHeight - height) / 2 : margin;
+    const delta = top - idealTop;
+    if (Math.abs(delta) < 1) return;
+    window.scrollBy({ top: delta, left: 0 });
+  };
+
   const render = (): void => {
     const atEnd = playback.length === 0 || playback.index >= playback.length - 1;
+    const asking = predictOn && round !== null && round.verdict === null;
     previous.disabled = playback.length === 0 || playback.index === 0;
-    next.disabled = atEnd;
-    play.disabled = !playback.playing && atEnd;
+    next.disabled = atEnd || asking;
+    play.disabled = predictOn || (!playback.playing && atEnd);
+    play.title = predictOn ? "Turn off Predict next step to play straight through." : "";
     play.textContent = playback.playing ? "Pause" : "Play";
     play.setAttribute("aria-pressed", playback.playing ? "true" : "false");
     speedSelect.disabled = playback.length === 0;
@@ -121,6 +248,7 @@ export function mountInsertionSort(stage: HTMLElement): () => void {
       bars.replaceChildren();
       code.setLine(null);
       message.textContent = "";
+      renderPredict();
       return;
     }
 
@@ -133,6 +261,43 @@ export function mountInsertionSort(stage: HTMLElement): () => void {
     bars.replaceChildren(
       ...current.values.map((value, index) => renderBar(current, value, index, min, max)),
     );
+    renderPredict();
+  };
+
+  const answer = (optionId: string): void => {
+    if (!round || round.verdict) return;
+    round = {
+      question: round.question,
+      verdict: {
+        chosenId: optionId,
+        correct: checkInsertionSortAnswer(round.question, optionId),
+      },
+    };
+    playback.next();
+    render();
+  };
+
+  const requestAdvance = (): void => {
+    if (!predictOn) {
+      playback.next();
+      return;
+    }
+    if (round && round.verdict === null) return;
+    if (playback.length === 0 || playback.index >= playback.length - 1) return;
+    const question = buildInsertionSortQuestion(
+      steps,
+      playback.index,
+      createPredictRandom(playback.index + 1),
+    );
+    if (!question) return;
+    round = { question, verdict: null };
+    render();
+  };
+
+  const retreat = (): void => {
+    round = null;
+    playback.previous();
+    render();
   };
 
   const run = (): void => {
@@ -150,6 +315,7 @@ export function mountInsertionSort(stage: HTMLElement): () => void {
       showError(cause instanceof Error ? cause.message : "Insertion sort failed.");
       return;
     }
+    round = null;
     playback.pause();
     steps = nextSteps;
     playback.setLength(nextSteps.length);
@@ -163,14 +329,21 @@ export function mountInsertionSort(stage: HTMLElement): () => void {
     run();
   });
   previous.addEventListener("click", () => {
-    playback.previous();
+    retreat();
   });
   play.addEventListener("click", () => {
+    if (predictOn) return;
     if (playback.playing) playback.pause();
     else playback.play();
   });
   next.addEventListener("click", () => {
-    playback.next();
+    requestAdvance();
+  });
+  predictInput.addEventListener("change", () => {
+    predictOn = predictInput.checked;
+    round = null;
+    if (predictOn) playback.pause();
+    render();
   });
   speedSelect.addEventListener("change", () => {
     playback.setSpeed(Number(speedSelect.value));
@@ -180,10 +353,10 @@ export function mountInsertionSort(stage: HTMLElement): () => void {
     if (isTypingTarget(event.target)) return;
     if (event.key === "ArrowLeft") {
       event.preventDefault();
-      playback.previous();
+      retreat();
     } else if (event.key === "ArrowRight") {
       event.preventDefault();
-      playback.next();
+      requestAdvance();
     }
   };
   window.addEventListener("keydown", onKeyDown);
@@ -269,9 +442,6 @@ function rangeOf(values: readonly number[]): { min: number; max: number } {
 }
 
 function isTypingTarget(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLInputElement ||
-    target instanceof HTMLTextAreaElement ||
-    target instanceof HTMLSelectElement
-  );
+  if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
+  return target instanceof HTMLInputElement && target.type !== "checkbox";
 }

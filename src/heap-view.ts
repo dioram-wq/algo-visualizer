@@ -8,9 +8,11 @@ import {
   type HeapMark,
 } from "./heap-layout.ts";
 import { createCodePanel } from "./code-panel.ts";
+import { buildHeapQuestion, checkHeapAnswer } from "./heap-predict.ts";
 import { parseNumberList } from "./parse-numbers.ts";
 import { parseHeapOperations } from "./parse-heap-ops.ts";
 import { createPlayback } from "./playback.ts";
+import { createPredictRandom, type PredictQuestion } from "./predict.ts";
 
 export const DEFAULT_HEAP_OPERATIONS =
   "insert 5, insert 3, insert 8, insert 1, extract-min, peek";
@@ -22,6 +24,11 @@ const PLAYBACK_SPEEDS = [
   { value: 2, label: "2×" },
   { value: 4, label: "4×" },
 ] as const;
+
+interface PredictRound {
+  readonly question: PredictQuestion;
+  readonly verdict: { readonly chosenId: string; readonly correct: boolean } | null;
+}
 
 /** Mount the binary min-heap player. The returned function stops its timer and key handling. */
 export function mountHeap(stage: HTMLElement): () => void {
@@ -81,9 +88,15 @@ export function mountHeap(stage: HTMLElement): () => void {
     speedSelect.append(item);
   }
   speedLabel.append(speedSelect);
+  const predictLabel = document.createElement("label");
+  predictLabel.className = "predict-toggle";
+  const predictInput = document.createElement("input");
+  predictInput.type = "checkbox";
+  predictInput.name = "predict";
+  predictLabel.append(predictInput, document.createTextNode("Predict next step"));
   const progress = document.createElement("p");
   progress.className = "progress";
-  toolbar.append(previous, play, next, speedLabel, progress);
+  toolbar.append(previous, play, next, speedLabel, predictLabel, progress);
 
   const scene = document.createElement("div");
   scene.className = "heap-scene";
@@ -122,13 +135,43 @@ export function mountHeap(stage: HTMLElement): () => void {
   message.className = "message";
   message.setAttribute("aria-live", "polite");
 
-  stage.append(heading, intro, form, error, toolbar, scene, arraySection, legend, code.element, message);
+  const predictPanel = document.createElement("section");
+  predictPanel.className = "predict";
+  predictPanel.hidden = true;
+  const predictPrompt = document.createElement("p");
+  predictPrompt.className = "predict-prompt";
+  const predictOptions = document.createElement("div");
+  predictOptions.className = "predict-options";
+  predictOptions.setAttribute("role", "group");
+  predictOptions.setAttribute("aria-label", "What happens next?");
+  const predictFeedback = document.createElement("p");
+  predictFeedback.className = "predict-feedback";
+  predictFeedback.setAttribute("role", "status");
+  predictPanel.append(predictPrompt, predictOptions, predictFeedback);
+
+  stage.append(
+    heading,
+    intro,
+    form,
+    error,
+    toolbar,
+    scene,
+    arraySection,
+    legend,
+    predictPanel,
+    code.element,
+    message,
+  );
 
   let steps: HeapStep[] = [];
+  let predictOn = false;
+  let round: PredictRound | null = null;
+  let revealed: PredictRound | null = null;
   const playback = createPlayback();
 
   const showError = (text: string): void => {
     steps = [];
+    round = null;
     playback.pause();
     playback.setLength(0);
     error.hidden = false;
@@ -138,9 +181,11 @@ export function mountHeap(stage: HTMLElement): () => void {
 
   const render = (): void => {
     const atEnd = playback.length === 0 || playback.index >= playback.length - 1;
+    const asking = predictOn && round !== null && round.verdict === null;
     previous.disabled = playback.length === 0 || playback.index === 0;
-    next.disabled = atEnd;
-    play.disabled = !playback.playing && atEnd;
+    next.disabled = atEnd || asking;
+    play.disabled = predictOn || (!playback.playing && atEnd);
+    play.title = predictOn ? "Turn off Predict next step to play straight through." : "";
     play.textContent = playback.playing ? "Pause" : "Play";
     play.setAttribute("aria-pressed", playback.playing ? "true" : "false");
     speedSelect.disabled = playback.length === 0;
@@ -161,6 +206,7 @@ export function mountHeap(stage: HTMLElement): () => void {
       cells.replaceChildren();
       code.setLine(null);
       message.textContent = "";
+      renderPredict();
       return;
     }
 
@@ -187,6 +233,123 @@ export function mountHeap(stage: HTMLElement): () => void {
     arrayCaption.hidden = false;
     cells.setAttribute("aria-label", arrayLabel(frame.empty, frame.underflow));
     cells.replaceChildren(...renderCells(frame));
+    renderPredict();
+  };
+
+  const renderPredict = (): void => {
+    const hasSteps = playback.length > 0 && steps.length > 0;
+    predictPanel.hidden = !predictOn || !hasSteps;
+    predictOptions.replaceChildren();
+    predictOptions.setAttribute("aria-label", round?.question.prompt ?? "What happens next?");
+    predictFeedback.textContent = "";
+    predictFeedback.classList.remove("is-correct", "is-wrong");
+    predictPrompt.classList.toggle("is-asking", round !== null);
+
+    if (!predictOn || !hasSteps) {
+      predictPrompt.textContent = "";
+      revealed = null;
+      return;
+    }
+
+    if (!round) {
+      const atEnd = playback.index >= playback.length - 1;
+      predictPrompt.textContent = atEnd
+        ? "This is the last step."
+        : "Press Next to predict the following step.";
+      revealed = null;
+      return;
+    }
+
+    predictPrompt.textContent = round.question.prompt;
+    for (const option of round.question.options) {
+      const button = document.createElement("button");
+      button.type = "button";
+      const chosen = round.verdict?.chosenId === option.id;
+      const isCorrectOption = option.id === round.question.correctId;
+      let text = option.label;
+      if (round.verdict && isCorrectOption) {
+        button.classList.add("is-correct");
+        text = `${option.label} (correct)`;
+      } else if (round.verdict && chosen) {
+        button.classList.add("is-wrong");
+        text = `${option.label} (your guess)`;
+      }
+      button.textContent = text;
+      button.disabled = round.verdict !== null;
+      button.addEventListener("click", () => {
+        answer(option.id);
+      });
+      predictOptions.append(button);
+    }
+
+    if (round.verdict?.correct) {
+      predictFeedback.textContent = "Correct.";
+      predictFeedback.classList.add("is-correct");
+    } else if (round.verdict) {
+      const correctOption = round.question.options.find(
+        (option) => option.id === round?.question.correctId,
+      );
+      predictFeedback.textContent = correctOption
+        ? `Not quite. ${correctOption.label}.`
+        : "Not quite.";
+      predictFeedback.classList.add("is-wrong");
+    }
+
+    if (round !== revealed) {
+      revealed = round;
+      revealPredict();
+    }
+  };
+
+  /** Keep the tree and the question on screen together. */
+  const revealPredict = (): void => {
+    const margin = 16;
+    const sceneRect = scene.getBoundingClientRect();
+    const panelRect = predictPanel.getBoundingClientRect();
+    const top = Math.min(sceneRect.top, panelRect.top);
+    const bottom = Math.max(sceneRect.bottom, panelRect.bottom);
+    const height = bottom - top;
+    const viewHeight = window.innerHeight;
+    const idealTop = height + margin * 2 <= viewHeight ? (viewHeight - height) / 2 : margin;
+    const delta = top - idealTop;
+    if (Math.abs(delta) < 1) return;
+    window.scrollBy({ top: delta, left: 0 });
+  };
+
+  const answer = (optionId: string): void => {
+    if (!round || round.verdict) return;
+    round = {
+      question: round.question,
+      verdict: {
+        chosenId: optionId,
+        correct: checkHeapAnswer(round.question, optionId),
+      },
+    };
+    playback.next();
+    render();
+  };
+
+  const requestAdvance = (): void => {
+    if (!predictOn) {
+      playback.next();
+      return;
+    }
+    if (round && round.verdict === null) return;
+    if (playback.length === 0 || playback.index >= playback.length - 1) return;
+    const question = buildHeapQuestion(
+      steps,
+      playback.index,
+      createPredictRandom(playback.index + 1),
+    );
+    if (!question) return;
+    round = { question, verdict: null };
+    render();
+  };
+
+  const retreat = (): void => {
+    round = null;
+    playback.previous();
+    render();
   };
 
   const run = (): void => {
@@ -206,6 +369,7 @@ export function mountHeap(stage: HTMLElement): () => void {
       showError(cause instanceof Error ? cause.message : "The heap trace failed.");
       return;
     }
+    round = null;
     playback.pause();
     steps = nextSteps;
     playback.setLength(nextSteps.length);
@@ -219,14 +383,21 @@ export function mountHeap(stage: HTMLElement): () => void {
     run();
   });
   previous.addEventListener("click", () => {
-    playback.previous();
+    retreat();
   });
   play.addEventListener("click", () => {
+    if (predictOn) return;
     if (playback.playing) playback.pause();
     else playback.play();
   });
   next.addEventListener("click", () => {
-    playback.next();
+    requestAdvance();
+  });
+  predictInput.addEventListener("change", () => {
+    predictOn = predictInput.checked;
+    round = null;
+    if (predictOn) playback.pause();
+    render();
   });
   speedSelect.addEventListener("change", () => {
     playback.setSpeed(Number(speedSelect.value));
@@ -236,10 +407,10 @@ export function mountHeap(stage: HTMLElement): () => void {
     if (isTypingTarget(event.target)) return;
     if (event.key === "ArrowLeft") {
       event.preventDefault();
-      playback.previous();
+      retreat();
     } else if (event.key === "ArrowRight") {
       event.preventDefault();
-      playback.next();
+      requestAdvance();
     }
   };
   window.addEventListener("keydown", onKeyDown);
@@ -377,9 +548,6 @@ function markClass(mark: HeapMark | null): string {
 }
 
 function isTypingTarget(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLInputElement ||
-    target instanceof HTMLTextAreaElement ||
-    target instanceof HTMLSelectElement
-  );
+  if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
+  return target instanceof HTMLInputElement && target.type !== "checkbox";
 }

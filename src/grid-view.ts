@@ -7,6 +7,7 @@ import {
 } from "./algorithms/grid-bfs.ts";
 import { GRID_DFS_CODE, gridDfsSteps, type GridDfsStep } from "./algorithms/grid-dfs.ts";
 import { createCodePanel, type CodeListing } from "./code-panel.ts";
+import { buildGridBfsQuestion, checkGridBfsAnswer } from "./grid-bfs-predict.ts";
 import {
   gridBoardLabel,
   gridCellLabel,
@@ -22,6 +23,7 @@ import {
 } from "./grid-layout.ts";
 import { parseGrid } from "./parse-grid.ts";
 import { createPlayback } from "./playback.ts";
+import { createPredictRandom, type PredictQuestion, type PredictRandom } from "./predict.ts";
 
 export const DEFAULT_GRID = ["S.#.", "..#.", "...G"].join("\n");
 
@@ -46,6 +48,16 @@ interface GridCaptionStep {
   readonly line?: number;
 }
 
+interface GridPredict<Step extends GridCaptionStep> {
+  build(steps: readonly Step[], index: number, random?: PredictRandom): PredictQuestion | null;
+  check(question: PredictQuestion, optionId: string): boolean;
+}
+
+interface PredictRound {
+  readonly question: PredictQuestion;
+  readonly verdict: { readonly chosenId: string; readonly correct: boolean } | null;
+}
+
 interface GridPlayer<Step extends GridCaptionStep> {
   readonly kind: GridSearchKind;
   readonly title: string;
@@ -58,6 +70,11 @@ interface GridPlayer<Step extends GridCaptionStep> {
   readonly frame: (step: Step) => GridFrame;
   /** Pseudocode for this search, or null when the generator does not record a line yet. */
   readonly code: CodeListing | null;
+  /**
+   * Predict-next-step check, or null when this search does not ask yet.
+   * Breadth-first search asks. Depth-first search does not.
+   */
+  readonly predict: GridPredict<Step> | null;
 }
 
 /** Mount the grid breadth-first search player. The returned function stops its timer and key handling. */
@@ -69,6 +86,10 @@ export function mountGridBfs(stage: HTMLElement): () => void {
     run: gridBfsSteps,
     frame: gridFrame,
     code: GRID_BFS_CODE,
+    predict: {
+      build: buildGridBfsQuestion,
+      check: checkGridBfsAnswer,
+    },
   });
 }
 
@@ -81,6 +102,7 @@ export function mountGridDfs(stage: HTMLElement): () => void {
     run: gridDfsSteps,
     frame: gridDfsFrame,
     code: GRID_DFS_CODE,
+    predict: null,
   });
 }
 
@@ -132,9 +154,20 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
     speedSelect.append(item);
   }
   speedLabel.append(speedSelect);
+  const predict = player.predict;
+  const predictInput = predict === null ? null : document.createElement("input");
   const progress = document.createElement("p");
   progress.className = "progress";
-  toolbar.append(previous, play, next, speedLabel, progress);
+  if (predictInput) {
+    const predictLabel = document.createElement("label");
+    predictLabel.className = "predict-toggle";
+    predictInput.type = "checkbox";
+    predictInput.name = "predict";
+    predictLabel.append(predictInput, document.createTextNode("Predict next step"));
+    toolbar.append(previous, play, next, speedLabel, predictLabel, progress);
+  } else {
+    toolbar.append(previous, play, next, speedLabel, progress);
+  }
 
   const scene = document.createElement("div");
   scene.className = "grid-scene";
@@ -157,14 +190,37 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
   message.className = "message";
   message.setAttribute("aria-live", "polite");
 
-  if (code === null) stage.append(heading, intro, form, error, toolbar, scene, legend, message);
-  else stage.append(heading, intro, form, error, toolbar, scene, legend, code.element, message);
+  const predictPanel = predict === null ? null : document.createElement("section");
+  const predictPrompt = predictPanel === null ? null : document.createElement("p");
+  const predictOptions = predictPanel === null ? null : document.createElement("div");
+  const predictFeedback = predictPanel === null ? null : document.createElement("p");
+  if (predictPanel && predictPrompt && predictOptions && predictFeedback) {
+    predictPanel.className = "predict";
+    predictPanel.hidden = true;
+    predictPrompt.className = "predict-prompt";
+    predictOptions.className = "predict-options";
+    predictOptions.setAttribute("role", "group");
+    predictOptions.setAttribute("aria-label", "What happens next?");
+    predictFeedback.className = "predict-feedback";
+    predictFeedback.setAttribute("role", "status");
+    predictPanel.append(predictPrompt, predictOptions, predictFeedback);
+  }
+
+  const pieces: Node[] = [heading, intro, form, error, toolbar, scene, legend];
+  if (predictPanel) pieces.push(predictPanel);
+  if (code) pieces.push(code.element);
+  pieces.push(message);
+  stage.append(...pieces);
 
   let steps: Step[] = [];
+  let predictOn = false;
+  let round: PredictRound | null = null;
+  let revealed: PredictRound | null = null;
   const playback = createPlayback();
 
   const showError = (text: string): void => {
     steps = [];
+    round = null;
     playback.pause();
     playback.setLength(0);
     error.hidden = false;
@@ -174,9 +230,11 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
 
   const render = (): void => {
     const atEnd = playback.length === 0 || playback.index >= playback.length - 1;
+    const asking = predictOn && round !== null && round.verdict === null;
     previous.disabled = playback.length === 0 || playback.index === 0;
-    next.disabled = atEnd;
-    play.disabled = !playback.playing && atEnd;
+    next.disabled = atEnd || asking;
+    play.disabled = predictOn || (!playback.playing && atEnd);
+    play.title = predictOn ? "Turn off Predict next step to play straight through." : "";
     play.textContent = playback.playing ? "Pause" : "Play";
     play.setAttribute("aria-pressed", playback.playing ? "true" : "false");
     speedSelect.disabled = playback.length === 0;
@@ -192,6 +250,7 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
       result.classList.remove("is-blocked");
       code?.setLine(null);
       message.textContent = "";
+      renderPredict();
       return;
     }
 
@@ -208,6 +267,121 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
     board.replaceChildren(...renderRows(frame, player.kind));
     result.classList.toggle("is-blocked", frame.blocked);
     result.textContent = gridResultLabel(current, player.kind);
+    renderPredict();
+  };
+
+  const renderPredict = (): void => {
+    if (!predictPanel || !predictPrompt || !predictOptions || !predictFeedback) return;
+    const hasSteps = playback.length > 0 && steps.length > 0;
+    predictPanel.hidden = !predictOn || !hasSteps;
+    predictOptions.replaceChildren();
+    predictOptions.setAttribute("aria-label", round?.question.prompt ?? "What happens next?");
+    predictFeedback.textContent = "";
+    predictFeedback.classList.remove("is-correct", "is-wrong");
+    predictPrompt.classList.toggle("is-asking", round !== null);
+
+    if (!predictOn || !hasSteps) {
+      predictPrompt.textContent = "";
+      revealed = null;
+      return;
+    }
+
+    if (!round) {
+      const atEnd = playback.index >= playback.length - 1;
+      predictPrompt.textContent = atEnd
+        ? "This is the last step."
+        : "Press Next to predict the following step.";
+      revealed = null;
+      return;
+    }
+
+    predictPrompt.textContent = round.question.prompt;
+    for (const option of round.question.options) {
+      const button = document.createElement("button");
+      button.type = "button";
+      const chosen = round.verdict?.chosenId === option.id;
+      const isCorrectOption = option.id === round.question.correctId;
+      let text = option.label;
+      if (round.verdict && isCorrectOption) {
+        button.classList.add("is-correct");
+        text = `${option.label} (correct)`;
+      } else if (round.verdict && chosen) {
+        button.classList.add("is-wrong");
+        text = `${option.label} (your guess)`;
+      }
+      button.textContent = text;
+      button.disabled = round.verdict !== null;
+      button.addEventListener("click", () => {
+        answer(option.id);
+      });
+      predictOptions.append(button);
+    }
+
+    if (round.verdict?.correct) {
+      predictFeedback.textContent = "Correct.";
+      predictFeedback.classList.add("is-correct");
+    } else if (round.verdict) {
+      const correctOption = round.question.options.find(
+        (option) => option.id === round?.question.correctId,
+      );
+      predictFeedback.textContent = correctOption
+        ? `Not quite. ${correctOption.label}.`
+        : "Not quite.";
+      predictFeedback.classList.add("is-wrong");
+    }
+
+    if (round !== revealed) {
+      revealed = round;
+      revealPredict();
+    }
+  };
+
+  /** Keep the grid and the question on screen together. */
+  const revealPredict = (): void => {
+    if (!predictPanel) return;
+    const margin = 16;
+    const sceneRect = scene.getBoundingClientRect();
+    const panelRect = predictPanel.getBoundingClientRect();
+    const top = Math.min(sceneRect.top, panelRect.top);
+    const bottom = Math.max(sceneRect.bottom, panelRect.bottom);
+    const height = bottom - top;
+    const viewHeight = window.innerHeight;
+    const idealTop = height + margin * 2 <= viewHeight ? (viewHeight - height) / 2 : margin;
+    const delta = top - idealTop;
+    if (Math.abs(delta) < 1) return;
+    window.scrollBy({ top: delta, left: 0 });
+  };
+
+  const answer = (optionId: string): void => {
+    if (!predict || !round || round.verdict) return;
+    round = {
+      question: round.question,
+      verdict: {
+        chosenId: optionId,
+        correct: predict.check(round.question, optionId),
+      },
+    };
+    playback.next();
+    render();
+  };
+
+  const requestAdvance = (): void => {
+    if (!predictOn || !predict) {
+      playback.next();
+      return;
+    }
+    if (round && round.verdict === null) return;
+    if (playback.length === 0 || playback.index >= playback.length - 1) return;
+    const question = predict.build(steps, playback.index, createPredictRandom(playback.index + 1));
+    if (!question) return;
+    round = { question, verdict: null };
+    render();
+  };
+
+  const retreat = (): void => {
+    round = null;
+    playback.previous();
+    render();
   };
 
   const run = (): void => {
@@ -219,6 +393,7 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
       showError(cause instanceof Error ? cause.message : "The grid search failed.");
       return;
     }
+    round = null;
     playback.pause();
     steps = nextSteps;
     playback.setLength(nextSteps.length);
@@ -232,14 +407,23 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
     run();
   });
   previous.addEventListener("click", () => {
-    playback.previous();
+    if (predict) retreat();
+    else playback.previous();
   });
   play.addEventListener("click", () => {
+    if (predictOn) return;
     if (playback.playing) playback.pause();
     else playback.play();
   });
   next.addEventListener("click", () => {
-    playback.next();
+    if (predict) requestAdvance();
+    else playback.next();
+  });
+  predictInput?.addEventListener("change", () => {
+    predictOn = predictInput.checked;
+    round = null;
+    if (predictOn) playback.pause();
+    render();
   });
   speedSelect.addEventListener("change", () => {
     playback.setSpeed(Number(speedSelect.value));
@@ -249,10 +433,12 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
     if (isTypingTarget(event.target)) return;
     if (event.key === "ArrowLeft") {
       event.preventDefault();
-      playback.previous();
+      if (predict) retreat();
+      else playback.previous();
     } else if (event.key === "ArrowRight") {
       event.preventDefault();
-      playback.next();
+      if (predict) requestAdvance();
+      else playback.next();
     }
   };
   window.addEventListener("keydown", onKeyDown);
@@ -320,9 +506,6 @@ function marker(cell: GridCellView): string {
 }
 
 function isTypingTarget(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLInputElement ||
-    target instanceof HTMLTextAreaElement ||
-    target instanceof HTMLSelectElement
-  );
+  if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
+  return target instanceof HTMLInputElement && target.type !== "checkbox";
 }

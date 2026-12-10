@@ -8,6 +8,7 @@ import {
 import { GRID_DFS_CODE, gridDfsSteps, type GridDfsStep } from "./algorithms/grid-dfs.ts";
 import { createCodePanel, type CodeListing } from "./code-panel.ts";
 import { buildGridBfsQuestion, checkGridBfsAnswer } from "./grid-bfs-predict.ts";
+import { buildGridDfsQuestion, checkGridDfsAnswer } from "./grid-dfs-predict.ts";
 import {
   gridBoardLabel,
   gridCellLabel,
@@ -72,7 +73,7 @@ interface GridPlayer<Step extends GridCaptionStep> {
   readonly code: CodeListing | null;
   /**
    * Predict-next-step check, or null when this search does not ask yet.
-   * Breadth-first search asks. Depth-first search does not.
+   * Breadth-first search and depth-first search both ask.
    */
   readonly predict: GridPredict<Step> | null;
 }
@@ -102,7 +103,10 @@ export function mountGridDfs(stage: HTMLElement): () => void {
     run: gridDfsSteps,
     frame: gridDfsFrame,
     code: GRID_DFS_CODE,
-    predict: null,
+    predict: {
+      build: buildGridDfsQuestion,
+      check: checkGridDfsAnswer,
+    },
   });
 }
 

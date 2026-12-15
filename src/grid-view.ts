@@ -25,6 +25,12 @@ import {
 import { parseGrid } from "./parse-grid.ts";
 import { createPlayback } from "./playback.ts";
 import { createPredictRandom, type PredictQuestion, type PredictRandom } from "./predict.ts";
+import {
+  emptyPredictAttempts,
+  formatPredictScore,
+  recordPredictAttempt,
+  type PredictAttempt,
+} from "./predict-score.ts";
 
 export const DEFAULT_GRID = ["S.#.", "..#.", "...G"].join("\n");
 
@@ -198,7 +204,8 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
   const predictPrompt = predictPanel === null ? null : document.createElement("p");
   const predictOptions = predictPanel === null ? null : document.createElement("div");
   const predictFeedback = predictPanel === null ? null : document.createElement("p");
-  if (predictPanel && predictPrompt && predictOptions && predictFeedback) {
+  const predictScore = predictPanel === null ? null : document.createElement("p");
+  if (predictPanel && predictPrompt && predictOptions && predictFeedback && predictScore) {
     predictPanel.className = "predict";
     predictPanel.hidden = true;
     predictPrompt.className = "predict-prompt";
@@ -207,7 +214,9 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
     predictOptions.setAttribute("aria-label", "What happens next?");
     predictFeedback.className = "predict-feedback";
     predictFeedback.setAttribute("role", "status");
-    predictPanel.append(predictPrompt, predictOptions, predictFeedback);
+    predictScore.className = "predict-score";
+    predictScore.setAttribute("aria-live", "polite");
+    predictPanel.append(predictPrompt, predictOptions, predictFeedback, predictScore);
   }
 
   const pieces: Node[] = [heading, intro, form, error, toolbar, scene, legend];
@@ -220,11 +229,13 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
   let predictOn = false;
   let round: PredictRound | null = null;
   let revealed: PredictRound | null = null;
+  let attempts: readonly PredictAttempt[] = emptyPredictAttempts();
   const playback = createPlayback();
 
   const showError = (text: string): void => {
     steps = [];
     round = null;
+    attempts = emptyPredictAttempts();
     playback.pause();
     playback.setLength(0);
     error.hidden = false;
@@ -275,7 +286,7 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
   };
 
   const renderPredict = (): void => {
-    if (!predictPanel || !predictPrompt || !predictOptions || !predictFeedback) return;
+    if (!predictPanel || !predictPrompt || !predictOptions || !predictFeedback || !predictScore) return;
     const hasSteps = playback.length > 0 && steps.length > 0;
     predictPanel.hidden = !predictOn || !hasSteps;
     predictOptions.replaceChildren();
@@ -286,9 +297,12 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
 
     if (!predictOn || !hasSteps) {
       predictPrompt.textContent = "";
+      predictScore.textContent = "";
       revealed = null;
       return;
     }
+
+    predictScore.textContent = formatPredictScore(attempts);
 
     if (!round) {
       const atEnd = playback.index >= playback.length - 1;
@@ -358,12 +372,11 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
 
   const answer = (optionId: string): void => {
     if (!predict || !round || round.verdict) return;
+    const correct = predict.check(round.question, optionId);
+    attempts = recordPredictAttempt(attempts, playback.index, correct);
     round = {
       question: round.question,
-      verdict: {
-        chosenId: optionId,
-        correct: predict.check(round.question, optionId),
-      },
+      verdict: { chosenId: optionId, correct },
     };
     playback.next();
     render();
@@ -398,6 +411,7 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
       return;
     }
     round = null;
+    attempts = emptyPredictAttempts();
     playback.pause();
     steps = nextSteps;
     playback.setLength(nextSteps.length);
@@ -426,6 +440,7 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
   predictInput?.addEventListener("change", () => {
     predictOn = predictInput.checked;
     round = null;
+    attempts = emptyPredictAttempts();
     if (predictOn) playback.pause();
     render();
   });

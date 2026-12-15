@@ -13,6 +13,12 @@ import {
   createPredictRandom,
   type PredictQuestion,
 } from "./predict.ts";
+import {
+  emptyPredictAttempts,
+  formatPredictScore,
+  recordPredictAttempt,
+  type PredictAttempt,
+} from "./predict-score.ts";
 
 const DEFAULT_ARRAY = "2, 5, 8, 12, 16, 23, 38, 56, 72, 91";
 const DEFAULT_TARGET = "23";
@@ -144,7 +150,10 @@ export function mountBinarySearch(stage: HTMLElement): () => void {
   const predictFeedback = document.createElement("p");
   predictFeedback.className = "predict-feedback";
   predictFeedback.setAttribute("role", "status");
-  predictPanel.append(predictPrompt, predictOptions, predictFeedback);
+  const predictScore = document.createElement("p");
+  predictScore.className = "predict-score";
+  predictScore.setAttribute("aria-live", "polite");
+  predictPanel.append(predictPrompt, predictOptions, predictFeedback, predictScore);
 
   stage.append(
     heading,
@@ -163,11 +172,13 @@ export function mountBinarySearch(stage: HTMLElement): () => void {
   let predictOn = false;
   let round: PredictRound | null = null;
   let revealed: PredictRound | null = null;
+  let attempts: readonly PredictAttempt[] = emptyPredictAttempts();
   const playback = createPlayback();
 
   const showError = (text: string): void => {
     steps = [];
     round = null;
+    attempts = emptyPredictAttempts();
     playback.pause();
     playback.setLength(0);
     error.hidden = false;
@@ -186,9 +197,12 @@ export function mountBinarySearch(stage: HTMLElement): () => void {
 
     if (!predictOn || !hasSteps) {
       predictPrompt.textContent = "";
+      predictScore.textContent = "";
       revealed = null;
       return;
     }
+
+    predictScore.textContent = formatPredictScore(attempts);
 
     if (!round) {
       const atEnd = playback.index >= playback.length - 1;
@@ -290,9 +304,11 @@ export function mountBinarySearch(stage: HTMLElement): () => void {
 
   const answer = (optionId: string): void => {
     if (!round || round.verdict) return;
+    const correct = checkPredictAnswer(round.question, optionId);
+    attempts = recordPredictAttempt(attempts, playback.index, correct);
     round = {
       question: round.question,
-      verdict: { chosenId: optionId, correct: checkPredictAnswer(round.question, optionId) },
+      verdict: { chosenId: optionId, correct },
     };
     playback.next();
     render();
@@ -340,6 +356,7 @@ export function mountBinarySearch(stage: HTMLElement): () => void {
       return;
     }
     round = null;
+    attempts = emptyPredictAttempts();
     playback.pause();
     steps = nextSteps;
     playback.setLength(nextSteps.length);
@@ -366,6 +383,7 @@ export function mountBinarySearch(stage: HTMLElement): () => void {
   predictInput.addEventListener("change", () => {
     predictOn = predictInput.checked;
     round = null;
+    attempts = emptyPredictAttempts();
     if (predictOn) playback.pause();
     render();
   });

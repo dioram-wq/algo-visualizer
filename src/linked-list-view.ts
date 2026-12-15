@@ -10,6 +10,12 @@ import { parseLinkedListOperations } from "./parse-linked-list-ops.ts";
 import { createPlayback } from "./playback.ts";
 import { buildLinkedListQuestion, checkLinkedListAnswer } from "./linked-list-predict.ts";
 import { createPredictRandom, type PredictQuestion } from "./predict.ts";
+import {
+  emptyPredictAttempts,
+  formatPredictScore,
+  recordPredictAttempt,
+  type PredictAttempt,
+} from "./predict-score.ts";
 
 const DEFAULT_START = "";
 const DEFAULT_OPERATIONS =
@@ -136,7 +142,10 @@ export function mountLinkedList(stage: HTMLElement): () => void {
   const predictFeedback = document.createElement("p");
   predictFeedback.className = "predict-feedback";
   predictFeedback.setAttribute("role", "status");
-  predictPanel.append(predictPrompt, predictOptions, predictFeedback);
+  const predictScore = document.createElement("p");
+  predictScore.className = "predict-score";
+  predictScore.setAttribute("aria-live", "polite");
+  predictPanel.append(predictPrompt, predictOptions, predictFeedback, predictScore);
 
   stage.append(
     heading,
@@ -155,11 +164,13 @@ export function mountLinkedList(stage: HTMLElement): () => void {
   let predictOn = false;
   let round: PredictRound | null = null;
   let revealed: PredictRound | null = null;
+  let attempts: readonly PredictAttempt[] = emptyPredictAttempts();
   const playback = createPlayback();
 
   const showError = (text: string): void => {
     steps = [];
     round = null;
+    attempts = emptyPredictAttempts();
     playback.pause();
     playback.setLength(0);
     error.hidden = false;
@@ -219,9 +230,12 @@ export function mountLinkedList(stage: HTMLElement): () => void {
 
     if (!predictOn || !hasSteps) {
       predictPrompt.textContent = "";
+      predictScore.textContent = "";
       revealed = null;
       return;
     }
+
+    predictScore.textContent = formatPredictScore(attempts);
 
     if (!round) {
       const atEnd = playback.index >= playback.length - 1;
@@ -290,12 +304,11 @@ export function mountLinkedList(stage: HTMLElement): () => void {
 
   const answer = (optionId: string): void => {
     if (!round || round.verdict) return;
+    const correct = checkLinkedListAnswer(round.question, optionId);
+    attempts = recordPredictAttempt(attempts, playback.index, correct);
     round = {
       question: round.question,
-      verdict: {
-        chosenId: optionId,
-        correct: checkLinkedListAnswer(round.question, optionId),
-      },
+      verdict: { chosenId: optionId, correct },
     };
     playback.next();
     render();
@@ -342,6 +355,7 @@ export function mountLinkedList(stage: HTMLElement): () => void {
       return;
     }
     round = null;
+    attempts = emptyPredictAttempts();
     playback.pause();
     steps = nextSteps;
     playback.setLength(nextSteps.length);
@@ -368,6 +382,7 @@ export function mountLinkedList(stage: HTMLElement): () => void {
   predictInput.addEventListener("change", () => {
     predictOn = predictInput.checked;
     round = null;
+    attempts = emptyPredictAttempts();
     if (predictOn) playback.pause();
     render();
   });

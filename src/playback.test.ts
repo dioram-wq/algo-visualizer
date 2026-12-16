@@ -5,6 +5,11 @@ import {
   DEFAULT_PLAYBACK_STEP_MS,
   type PlaybackClock,
 } from "./playback.ts";
+import {
+  emptyPredictAttempts,
+  formatPredictScore,
+  recordPredictAttempt,
+} from "./predict-score.ts";
 
 describe("createPlayback", () => {
   it("clamps next and previous at the ends", () => {
@@ -157,6 +162,141 @@ describe("createPlayback", () => {
     expect(playback.index).toBe(2);
     expect(playback.playing).toBe(false);
     expect(manual.pending()).toEqual([]);
+  });
+
+  it("steps back one step and pauses, cancelling the pending tick", () => {
+    const manual = createManualClock();
+    const playback = createPlayback({ length: 5, stepMs: 1000, speed: 2, clock: manual.clock });
+    const seen: Array<{ index: number; playing: boolean }> = [];
+    playback.subscribe(() => {
+      seen.push({ index: playback.index, playing: playback.playing });
+    });
+
+    expect(playback.canStepBack).toBe(false);
+    playback.next();
+    playback.next();
+    playback.next();
+    expect(playback.canStepBack).toBe(true);
+    playback.play();
+    expect(playback.index).toBe(3);
+    expect(playback.playing).toBe(true);
+    expect(manual.pending()[0]?.delayMs).toBe(500);
+
+    playback.previous();
+    expect(playback.index).toBe(2);
+    expect(playback.playing).toBe(false);
+    expect(playback.speed).toBe(2);
+    expect(playback.canStepBack).toBe(true);
+    expect(manual.pending()).toEqual([]);
+    expect(seen.at(-1)).toEqual({ index: 2, playing: false });
+
+    playback.play();
+    expect(playback.playing).toBe(true);
+    expect(playback.index).toBe(2);
+    expect(manual.pending()[0]?.delayMs).toBe(500);
+  });
+
+  it("does nothing on the first step, while paused or while playing", () => {
+    const manual = createManualClock();
+    const playback = createPlayback({ length: 4, stepMs: 400, clock: manual.clock });
+    let calls = 0;
+    playback.subscribe(() => {
+      calls += 1;
+    });
+
+    expect(playback.canStepBack).toBe(false);
+    playback.previous();
+    expect(playback.index).toBe(0);
+    expect(playback.playing).toBe(false);
+    expect(calls).toBe(0);
+    expect(manual.pending()).toEqual([]);
+
+    playback.play();
+    const pending = manual.pending();
+    expect(pending).toHaveLength(1);
+    const callsAfterPlay = calls;
+    playback.previous();
+    expect(playback.index).toBe(0);
+    expect(playback.playing).toBe(true);
+    expect(playback.canStepBack).toBe(false);
+    expect(manual.pending()).toEqual(pending);
+    expect(calls).toBe(callsAfterPlay);
+
+    const empty = createPlayback({ length: 0 });
+    empty.previous();
+    expect(empty.index).toBe(0);
+    expect(empty.canStepBack).toBe(false);
+
+    const single = createPlayback({ length: 1 });
+    single.previous();
+    expect(single.index).toBe(0);
+    expect(single.canStepBack).toBe(false);
+  });
+
+  it("pauses on step back and keeps the chosen speed across pause and play", () => {
+    let stored: (() => void) | undefined;
+    const clock: PlaybackClock = {
+      setTimeout(callback, delayMs) {
+        stored = callback;
+        return { delayMs };
+      },
+      clearTimeout() {
+        // Leave the callback reachable so a tick can arrive after step back.
+      },
+    };
+    const playback = createPlayback({ length: 4, stepMs: 1000, clock });
+    playback.next();
+    playback.setSpeed(4);
+    playback.play();
+    expect(playback.playing).toBe(true);
+
+    playback.previous();
+    expect(playback.index).toBe(0);
+    expect(playback.playing).toBe(false);
+    expect(playback.speed).toBe(4);
+    expect(playback.canStepBack).toBe(false);
+
+    stored?.();
+    expect(playback.index).toBe(0);
+    expect(playback.playing).toBe(false);
+
+    playback.pause();
+    expect(playback.playing).toBe(false);
+    playback.setSpeed(0.5);
+    expect(playback.speed).toBe(0.5);
+    expect(playback.index).toBe(0);
+
+    playback.next();
+    playback.play();
+    expect(playback.playing).toBe(true);
+    expect(playback.index).toBe(1);
+    playback.setSpeed(2);
+    expect(playback.playing).toBe(true);
+    playback.previous();
+    expect(playback.index).toBe(0);
+    expect(playback.playing).toBe(false);
+    expect(playback.speed).toBe(2);
+  });
+
+  it("leaves recorded predict answers in place when the player steps back", () => {
+    const playback = createPlayback({ length: 4 });
+    let attempts = recordPredictAttempt(emptyPredictAttempts(), playback.index, true);
+    playback.next();
+    attempts = recordPredictAttempt(attempts, playback.index, false);
+    playback.next();
+    expect(formatPredictScore(attempts)).toBe("Score: 1 of 2");
+
+    playback.previous();
+    expect(playback.index).toBe(1);
+    expect(playback.playing).toBe(false);
+    expect(formatPredictScore(attempts)).toBe("Score: 1 of 2");
+
+    attempts = recordPredictAttempt(attempts, playback.index, true);
+    expect(attempts).toEqual([
+      { index: 0, correct: true },
+      { index: 1, correct: true },
+    ]);
+    expect(formatPredictScore(attempts)).toBe("Score: 2 of 2");
   });
 
   it("clamps the index when the length changes and does not resume on its own", () => {

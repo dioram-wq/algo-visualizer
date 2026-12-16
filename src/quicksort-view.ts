@@ -242,7 +242,7 @@ export function mountQuickSort(stage: HTMLElement): () => void {
   const render = (): void => {
     const atEnd = playback.length === 0 || playback.index >= playback.length - 1;
     const asking = predictOn && round !== null && round.verdict === null;
-    previous.disabled = playback.length === 0 || playback.index === 0;
+    previous.disabled = !playback.canStepBack;
     next.disabled = atEnd || asking;
     play.disabled = predictOn || (!playback.playing && atEnd);
     play.title = predictOn ? "Turn off Predict next step to play straight through." : "";

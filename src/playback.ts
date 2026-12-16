@@ -3,6 +3,8 @@
  * The controller does not know what a step contains: callers keep the list
  * and read `index`. Play and pause schedule through an injected clock so the
  * timing can be tested without waiting on real time.
+ * `previous` moves back one step and pauses, so a running trace does not
+ * play forward again on its own. It does nothing on the first step.
  */
 
 export const DEFAULT_PLAYBACK_STEP_MS = 1000;
@@ -27,6 +29,8 @@ export interface PlaybackController {
   readonly length: number;
   readonly playing: boolean;
   readonly speed: number;
+  /** True when `previous` would move. False on an empty trace and on step 0. */
+  readonly canStepBack: boolean;
   next(): void;
   previous(): void;
   play(): void;
@@ -140,6 +144,9 @@ export function createPlayback(options: CreatePlaybackOptions = {}): PlaybackCon
     get speed() {
       return state.speed;
     },
+    get canStepBack() {
+      return state.index > 0;
+    },
     next() {
       dispatch({ type: "next" });
     },
@@ -193,7 +200,7 @@ function reduce(state: PlaybackState, command: PlaybackCommand): PlaybackState {
     }
     case "previous": {
       if (state.index <= 0) return state;
-      return { ...state, index: state.index - 1 };
+      return { ...state, index: state.index - 1, playing: false };
     }
     case "play": {
       if (state.playing || state.length < 2 || state.index >= state.length - 1) return state;

@@ -140,23 +140,20 @@ describe("createPlayback", () => {
     expect(manual.pending()[0]?.delayMs).toBe(250);
   });
 
-  it("steps manually during playback and stops on the last step", () => {
+  it("steps forward during playback and stops on the last step", () => {
     const manual = createManualClock();
     const playback = createPlayback({ length: 3, stepMs: 800, clock: manual.clock });
-    playback.next();
     playback.play();
     const firstId = manual.pending()[0]?.id;
 
-    playback.previous();
-    expect(playback.index).toBe(0);
+    playback.next();
+    expect(playback.index).toBe(1);
     expect(playback.playing).toBe(true);
     expect(manual.pending()).toHaveLength(1);
     expect(manual.pending()[0]?.id).not.toBe(firstId);
     expect(manual.pending()[0]?.delayMs).toBe(800);
 
     manual.fireNext();
-    expect(playback.index).toBe(1);
-    playback.next();
     expect(playback.index).toBe(2);
     expect(playback.playing).toBe(false);
     expect(manual.pending()).toEqual([]);

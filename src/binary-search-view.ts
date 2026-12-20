@@ -109,6 +109,18 @@ export function mountBinarySearch(stage: HTMLElement): () => void {
     speedSelect.append(item);
   }
   speedLabel.append(speedSelect);
+  const stepLabel = document.createElement("label");
+  stepLabel.className = "step-scrubber";
+  stepLabel.textContent = "Step";
+  const stepScrubber = document.createElement("input");
+  stepScrubber.type = "range";
+  stepScrubber.name = "step";
+  stepScrubber.min = "0";
+  stepScrubber.max = "0";
+  stepScrubber.step = "1";
+  stepScrubber.value = "0";
+  stepScrubber.disabled = true;
+  stepLabel.append(stepScrubber);
   const predictLabel = document.createElement("label");
   predictLabel.className = "predict-toggle";
   const predictInput = document.createElement("input");
@@ -117,7 +129,7 @@ export function mountBinarySearch(stage: HTMLElement): () => void {
   predictLabel.append(predictInput, document.createTextNode("Predict next step"));
   const progress = document.createElement("p");
   progress.className = "progress";
-  toolbar.append(previous, play, next, speedLabel, predictLabel, progress);
+  toolbar.append(previous, play, next, stepLabel, speedLabel, predictLabel, progress);
 
   const cells = document.createElement("div");
   cells.className = "cells";
@@ -280,6 +292,11 @@ export function mountBinarySearch(stage: HTMLElement): () => void {
     play.textContent = playback.playing ? "Pause" : "Play";
     play.setAttribute("aria-pressed", playback.playing ? "true" : "false");
     speedSelect.disabled = playback.length === 0;
+    const lastStep = Math.max(0, playback.length - 1);
+    stepScrubber.min = "0";
+    stepScrubber.max = String(lastStep);
+    stepScrubber.value = String(Math.min(playback.index, lastStep));
+    stepScrubber.disabled = playback.length < 2;
 
     const step = steps[playback.index];
     if (!step || playback.length === 0) {
@@ -338,6 +355,12 @@ export function mountBinarySearch(stage: HTMLElement): () => void {
     render();
   };
 
+  const jumpToStep = (): void => {
+    round = null;
+    playback.goTo(Number(stepScrubber.value));
+    render();
+  };
+
   const run = (): void => {
     let values: number[];
     let target: number;
@@ -386,6 +409,9 @@ export function mountBinarySearch(stage: HTMLElement): () => void {
     attempts = emptyPredictAttempts();
     if (predictOn) playback.pause();
     render();
+  });
+  stepScrubber.addEventListener("input", () => {
+    jumpToStep();
   });
   speedSelect.addEventListener("change", () => {
     playback.setSpeed(Number(speedSelect.value));

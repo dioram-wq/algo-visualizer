@@ -164,6 +164,18 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
     speedSelect.append(item);
   }
   speedLabel.append(speedSelect);
+  const stepLabel = document.createElement("label");
+  stepLabel.className = "step-scrubber";
+  stepLabel.textContent = "Step";
+  const stepScrubber = document.createElement("input");
+  stepScrubber.type = "range";
+  stepScrubber.name = "step";
+  stepScrubber.min = "0";
+  stepScrubber.max = "0";
+  stepScrubber.step = "1";
+  stepScrubber.value = "0";
+  stepScrubber.disabled = true;
+  stepLabel.append(stepScrubber);
   const predict = player.predict;
   const predictInput = predict === null ? null : document.createElement("input");
   const progress = document.createElement("p");
@@ -174,9 +186,9 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
     predictInput.type = "checkbox";
     predictInput.name = "predict";
     predictLabel.append(predictInput, document.createTextNode("Predict next step"));
-    toolbar.append(previous, play, next, speedLabel, predictLabel, progress);
+    toolbar.append(previous, play, next, stepLabel, speedLabel, predictLabel, progress);
   } else {
-    toolbar.append(previous, play, next, speedLabel, progress);
+    toolbar.append(previous, play, next, stepLabel, speedLabel, progress);
   }
 
   const scene = document.createElement("div");
@@ -253,6 +265,11 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
     play.textContent = playback.playing ? "Pause" : "Play";
     play.setAttribute("aria-pressed", playback.playing ? "true" : "false");
     speedSelect.disabled = playback.length === 0;
+    const lastStep = Math.max(0, playback.length - 1);
+    stepScrubber.min = "0";
+    stepScrubber.max = String(lastStep);
+    stepScrubber.value = String(Math.min(playback.index, lastStep));
+    stepScrubber.disabled = playback.length < 2;
 
     const current = steps[playback.index];
     if (!current || playback.length === 0) {
@@ -401,6 +418,12 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
     render();
   };
 
+  const jumpToStep = (): void => {
+    round = null;
+    playback.goTo(Number(stepScrubber.value));
+    render();
+  };
+
   const run = (): void => {
     let nextSteps: Step[];
     try {
@@ -443,6 +466,9 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
     attempts = emptyPredictAttempts();
     if (predictOn) playback.pause();
     render();
+  });
+  stepScrubber.addEventListener("input", () => {
+    jumpToStep();
   });
   speedSelect.addEventListener("change", () => {
     playback.setSpeed(Number(speedSelect.value));

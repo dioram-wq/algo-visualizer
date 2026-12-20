@@ -5,6 +5,8 @@
  * timing can be tested without waiting on real time.
  * `previous` moves back one step and pauses, so a running trace does not
  * play forward again on its own. It does nothing on the first step.
+ * `goTo` jumps to a step index and pauses the same way. On an empty trace,
+ * `goTo(0)` does nothing and any other index is rejected.
  */
 
 export const DEFAULT_PLAYBACK_STEP_MS = 1000;
@@ -33,6 +35,8 @@ export interface PlaybackController {
   readonly canStepBack: boolean;
   next(): void;
   previous(): void;
+  /** Jump to `index` and pause. `goTo(0)` does nothing when the trace is empty. */
+  goTo(index: number): void;
   play(): void;
   pause(): void;
   setSpeed(speed: number): void;
@@ -52,6 +56,7 @@ interface PlaybackState {
 type PlaybackCommand =
   | { type: "next" }
   | { type: "previous" }
+  | { type: "go-to"; index: number }
   | { type: "play" }
   | { type: "pause" }
   | { type: "tick" }
@@ -153,6 +158,9 @@ export function createPlayback(options: CreatePlaybackOptions = {}): PlaybackCon
     previous() {
       dispatch({ type: "previous" });
     },
+    goTo(index: number) {
+      dispatch({ type: "go-to", index });
+    },
     play() {
       dispatch({ type: "play" });
     },
@@ -202,6 +210,11 @@ function reduce(state: PlaybackState, command: PlaybackCommand): PlaybackState {
       if (state.index <= 0) return state;
       return { ...state, index: state.index - 1, playing: false };
     }
+    case "go-to": {
+      assertIndex(command.index, state.length);
+      if (!state.playing && state.index === command.index) return state;
+      return { ...state, index: command.index, playing: false };
+    }
     case "play": {
       if (state.playing || state.length < 2 || state.index >= state.length - 1) return state;
       return { ...state, playing: true };
@@ -242,6 +255,17 @@ function reduce(state: PlaybackState, command: PlaybackCommand): PlaybackState {
       const unexpected: never = command;
       throw new Error(`Unexpected playback command: ${String(unexpected)}`);
     }
+  }
+}
+
+function assertIndex(index: number, length: number): void {
+  const inRange = length === 0 ? index === 0 : index >= 0 && index < length;
+  if (!Number.isInteger(index) || !inRange) {
+    throw new RangeError(
+      length === 0
+        ? "Playback index must be 0 when the trace is empty."
+        : "Playback index must be an integer within the trace.",
+    );
   }
 }
 

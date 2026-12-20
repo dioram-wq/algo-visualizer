@@ -408,6 +408,203 @@ describe("createPlayback", () => {
     expect(playback.speed).toBe(2);
   });
 
+  it("jumps forward and backward, and pauses a running trace", () => {
+    const manual = createManualClock();
+    const playback = createPlayback({ length: 6, stepMs: 1000, speed: 2, clock: manual.clock });
+    const seen: Array<{ index: number; playing: boolean }> = [];
+    playback.subscribe(() => {
+      seen.push({ index: playback.index, playing: playback.playing });
+    });
+
+    playback.goTo(4);
+    expect(playback.index).toBe(4);
+    expect(playback.playing).toBe(false);
+    expect(playback.speed).toBe(2);
+    expect(playback.canStepBack).toBe(true);
+    expect(manual.pending()).toEqual([]);
+
+    playback.goTo(1);
+    expect(playback.index).toBe(1);
+    expect(playback.playing).toBe(false);
+    expect(seen).toEqual([
+      { index: 4, playing: false },
+      { index: 1, playing: false },
+    ]);
+
+    playback.play();
+    expect(playback.playing).toBe(true);
+    expect(playback.index).toBe(1);
+    expect(manual.pending()[0]?.delayMs).toBe(500);
+
+    playback.goTo(3);
+    expect(playback.index).toBe(3);
+    expect(playback.playing).toBe(false);
+    expect(playback.speed).toBe(2);
+    expect(manual.pending()).toEqual([]);
+    expect(seen.at(-1)).toEqual({ index: 3, playing: false });
+
+    playback.play();
+    expect(playback.playing).toBe(true);
+    expect(playback.index).toBe(3);
+    expect(manual.pending()[0]?.delayMs).toBe(500);
+  });
+
+  it("pauses when jumping to the step it is already playing", () => {
+    const manual = createManualClock();
+    const playback = createPlayback({ length: 4, stepMs: 400, clock: manual.clock });
+    const seen: boolean[] = [];
+    playback.subscribe(() => {
+      seen.push(playback.playing);
+    });
+    playback.next();
+    playback.play();
+    expect(playback.index).toBe(1);
+    expect(playback.playing).toBe(true);
+    expect(manual.pending()).toHaveLength(1);
+    const callsBeforeJump = seen.length;
+
+    playback.goTo(1);
+    expect(playback.index).toBe(1);
+    expect(playback.playing).toBe(false);
+    expect(manual.pending()).toEqual([]);
+    expect(seen.length).toBe(callsBeforeJump + 1);
+    expect(seen.at(-1)).toBe(false);
+  });
+
+  it("does not notify subscribers when already paused at the target index", () => {
+    const playback = createPlayback({ length: 5, speed: 4 });
+    let calls = 0;
+    playback.subscribe(() => {
+      calls += 1;
+    });
+
+    playback.goTo(0);
+    playback.goTo(-0);
+    expect(calls).toBe(0);
+    expect(playback.index).toBe(0);
+    expect(playback.playing).toBe(false);
+    expect(playback.speed).toBe(4);
+
+    playback.goTo(2);
+    expect(calls).toBe(1);
+    expect(playback.index).toBe(2);
+    playback.goTo(2);
+    playback.pause();
+    expect(calls).toBe(1);
+    expect(playback.index).toBe(2);
+    expect(playback.playing).toBe(false);
+
+    const single = createPlayback({ length: 1 });
+    let singleCalls = 0;
+    single.subscribe(() => {
+      singleCalls += 1;
+    });
+    single.goTo(0);
+    expect(single.index).toBe(0);
+    expect(single.playing).toBe(false);
+    expect(singleCalls).toBe(0);
+    expect(() => single.goTo(1)).toThrow(RangeError);
+    expect(single.index).toBe(0);
+    expect(singleCalls).toBe(0);
+  });
+
+  it("treats goTo(0) as a no-op on an empty trace and rejects every other index", () => {
+    const playback = createPlayback();
+    let calls = 0;
+    playback.subscribe(() => {
+      calls += 1;
+    });
+
+    playback.goTo(0);
+    expect(playback.length).toBe(0);
+    expect(playback.index).toBe(0);
+    expect(playback.playing).toBe(false);
+    expect(calls).toBe(0);
+
+    for (const index of [-1, 1, 0.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => playback.goTo(index)).toThrow(RangeError);
+      expect(() => playback.goTo(index)).toThrow(/empty/);
+    }
+    expect(playback.index).toBe(0);
+    expect(playback.length).toBe(0);
+    expect(playback.playing).toBe(false);
+    expect(calls).toBe(0);
+  });
+
+  it("rejects a non-integer or out-of-range index without changing state", () => {
+    const manual = createManualClock();
+    const playback = createPlayback({ length: 4, speed: 2, stepMs: 200, clock: manual.clock });
+    playback.next();
+    playback.play();
+    expect(playback.index).toBe(1);
+    expect(playback.playing).toBe(true);
+    const pending = manual.pending();
+
+    for (const index of [-1, 4, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(() => playback.goTo(index)).toThrow(RangeError);
+      expect(() => playback.goTo(index)).toThrow(/integer within the trace/);
+    }
+    expect(playback.index).toBe(1);
+    expect(playback.playing).toBe(true);
+    expect(playback.speed).toBe(2);
+    expect(playback.length).toBe(4);
+    expect(manual.pending()).toEqual(pending);
+
+    manual.fireNext();
+    expect(playback.index).toBe(2);
+    expect(playback.playing).toBe(true);
+  });
+
+  it("ignores a tick that still fires after a jump", () => {
+    let stored: (() => void) | undefined;
+    const clock: PlaybackClock = {
+      setTimeout(callback) {
+        stored = callback;
+        return 1;
+      },
+      clearTimeout() {
+        // Leave the callback reachable so the test can deliver a late tick.
+      },
+    };
+    const playback = createPlayback({ length: 5, stepMs: 100, speed: 4, clock });
+    playback.play();
+    playback.goTo(3);
+    stored?.();
+    expect(playback.index).toBe(3);
+    expect(playback.playing).toBe(false);
+    expect(playback.speed).toBe(4);
+  });
+
+  it("leaves recorded predict answers in place when the player jumps", () => {
+    const playback = createPlayback({ length: 5 });
+    let attempts = recordPredictAttempt(emptyPredictAttempts(), 0, true);
+    attempts = recordPredictAttempt(attempts, 1, false);
+    playback.goTo(3);
+    expect(playback.index).toBe(3);
+    expect(playback.playing).toBe(false);
+    expect(formatPredictScore(attempts)).toBe("Score: 1 of 2");
+
+    playback.goTo(1);
+    attempts = recordPredictAttempt(attempts, playback.index, true);
+    expect(attempts).toEqual([
+      { index: 0, correct: true },
+      { index: 1, correct: true },
+    ]);
+    expect(formatPredictScore(attempts)).toBe("Score: 2 of 2");
+  });
+
+  it("rejects goTo after dispose", () => {
+    const manual = createManualClock();
+    const playback = createPlayback({ length: 3, stepMs: 100, clock: manual.clock });
+    playback.next();
+    playback.play();
+    playback.dispose();
+    expect(manual.pending()).toEqual([]);
+    expect(() => playback.goTo(1)).toThrow(/disposed/);
+    expect(playback.index).toBe(1);
+    expect(playback.playing).toBe(false);
+  });
+
   it("stops the timer on dispose and rejects later use", () => {
     const manual = createManualClock();
     const playback = createPlayback({ length: 3, stepMs: 100, clock: manual.clock });

@@ -1,6 +1,6 @@
 import { mountBinarySearch } from "./binary-search-view.ts";
 import { mountBst } from "./bst-view.ts";
-import { mountGridBfs, mountGridDfs } from "./grid-view.ts";
+import { mountGridBfs, mountGridDfs, mountGridDijkstra } from "./grid-view.ts";
 import { mountHeap } from "./heap-view.ts";
 import { mountInsertionSort } from "./insertion-sort-view.ts";
 import { mountMergeSort } from "./merge-sort-view.ts";
@@ -20,7 +20,8 @@ type AlgorithmId =
   | "bst"
   | "heap"
   | "grid-bfs"
-  | "grid-dfs";
+  | "grid-dfs"
+  | "grid-dijkstra";
 
 const ALGORITHMS: readonly { id: AlgorithmId; label: string }[] = [
   { id: "binary-search", label: "Binary search" },
@@ -34,6 +35,7 @@ const ALGORITHMS: readonly { id: AlgorithmId; label: string }[] = [
   { id: "heap", label: "Binary min-heap" },
   { id: "grid-bfs", label: "Grid BFS" },
   { id: "grid-dfs", label: "Grid DFS" },
+  { id: "grid-dijkstra", label: "Grid Dijkstra" },
 ];
 
 export function mountApp(root: HTMLElement): void {
@@ -113,6 +115,8 @@ function mountAlgorithm(stage: HTMLElement, id: AlgorithmId): () => void {
       return mountGridBfs(stage);
     case "grid-dfs":
       return mountGridDfs(stage);
+    case "grid-dijkstra":
+      return mountGridDijkstra(stage);
     default: {
       const unexpected: never = id;
       throw new Error(`Unexpected algorithm: ${String(unexpected)}`);

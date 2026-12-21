@@ -1,11 +1,6 @@
-import {
-  GRID_BFS_CODE,
-  gridBfsSteps,
-  type GridBfsStep,
-  type GridCell,
-  type GridPoint,
-} from "./algorithms/grid-bfs.ts";
-import { GRID_DFS_CODE, gridDfsSteps, type GridDfsStep } from "./algorithms/grid-dfs.ts";
+import { GRID_BFS_CODE, gridBfsSteps, type GridPoint } from "./algorithms/grid-bfs.ts";
+import { GRID_DFS_CODE, gridDfsSteps } from "./algorithms/grid-dfs.ts";
+import { GRID_DIJKSTRA_CODE, gridDijkstraSteps } from "./algorithms/grid-dijkstra.ts";
 import { createCodePanel, type CodeListing } from "./code-panel.ts";
 import { buildGridBfsQuestion, checkGridBfsAnswer } from "./grid-bfs-predict.ts";
 import { buildGridDfsQuestion, checkGridDfsAnswer } from "./grid-dfs-predict.ts";
@@ -13,6 +8,8 @@ import {
   gridBoardLabel,
   gridCellLabel,
   gridDfsFrame,
+  gridDijkstraFrame,
+  gridDijkstraResultLabel,
   gridFrame,
   gridLegend,
   gridResultLabel,
@@ -23,6 +20,7 @@ import {
   type GridSearchKind,
 } from "./grid-layout.ts";
 import { parseGrid } from "./parse-grid.ts";
+import { DEFAULT_WEIGHTED_GRID, parseWeightedGrid } from "./parse-weighted-grid.ts";
 import { createPlayback } from "./playback.ts";
 import { createPredictRandom, type PredictQuestion, type PredictRandom } from "./predict.ts";
 import {
@@ -47,9 +45,12 @@ const BFS_INTRO =
 const DFS_INTRO =
   'Depth-first search leaves the start and follows one branch as far as it can, looking up, then right, then down, then left. A wall cannot be entered. The stack is the frontier, and a cell is visited when it is popped. Popping a cell that is not a child of the cell just visited is a backtrack. Reaching the goal colors the path the search followed, which can be longer than a shortest path. Draw each row on its own line: "." is open, "#" is a wall, "S" is the start, and "G" is the goal. Use "@" when the start and the goal are the same cell.';
 
+const DIJKSTRA_INTRO =
+  'Dijkstra leaves the start at distance 0 and settles the closest cell in the frontier, looking up, then right, then down, then left. Stepping onto a cell costs that cell\'s weight. A wall cannot be entered. Each open cell shows its weight, and a reached cell also shows its best distance. Reaching the goal colors a lowest-cost path, which can use more hops than breadth-first search when those hops avoid a heavy cell. Draw each row on its own line. A positive integer is an open cell of that weight, "." is an open cell of weight 1, "#" is a wall, "S" is the start, and "G" is the goal. Write "S:4" or "G:4" to set that cell\'s weight, and "@" when the start and the goal are the same cell.';
+
 interface GridCaptionStep {
   readonly message: string;
-  readonly action: GridBfsStep["action"] | GridDfsStep["action"];
+  readonly action: string;
   readonly path: readonly GridPoint[];
   /** Present on a search that has a code listing. */
   readonly line?: number;
@@ -69,17 +70,15 @@ interface GridPlayer<Step extends GridCaptionStep> {
   readonly kind: GridSearchKind;
   readonly title: string;
   readonly intro: string;
-  readonly run: (
-    grid: readonly (readonly GridCell[])[],
-    start: GridPoint,
-    goal: GridPoint,
-  ) => Step[];
+  readonly preset: string;
+  readonly run: (text: string) => Step[];
   readonly frame: (step: Step) => GridFrame;
+  readonly caption: (step: Step) => string;
   /** Pseudocode for this search, or null when the generator does not record a line yet. */
   readonly code: CodeListing | null;
   /**
    * Predict-next-step check, or null when this search does not ask yet.
-   * Breadth-first search and depth-first search both ask.
+   * Breadth-first search and depth-first search ask. Dijkstra does not ask yet.
    */
   readonly predict: GridPredict<Step> | null;
 }
@@ -90,8 +89,13 @@ export function mountGridBfs(stage: HTMLElement): () => void {
     kind: "bfs",
     title: "Grid breadth-first search",
     intro: BFS_INTRO,
-    run: gridBfsSteps,
+    preset: DEFAULT_GRID,
+    run: (text) => {
+      const parsed = parseGrid(text);
+      return gridBfsSteps(parsed.grid, parsed.start, parsed.goal);
+    },
     frame: gridFrame,
+    caption: (step) => gridResultLabel(step, "bfs"),
     code: GRID_BFS_CODE,
     predict: {
       build: buildGridBfsQuestion,
@@ -106,13 +110,36 @@ export function mountGridDfs(stage: HTMLElement): () => void {
     kind: "dfs",
     title: "Grid depth-first search",
     intro: DFS_INTRO,
-    run: gridDfsSteps,
+    preset: DEFAULT_GRID,
+    run: (text) => {
+      const parsed = parseGrid(text);
+      return gridDfsSteps(parsed.grid, parsed.start, parsed.goal);
+    },
     frame: gridDfsFrame,
+    caption: (step) => gridResultLabel(step, "dfs"),
     code: GRID_DFS_CODE,
     predict: {
       build: buildGridDfsQuestion,
       check: checkGridDfsAnswer,
     },
+  });
+}
+
+/** Mount the weighted grid Dijkstra player. The returned function stops its timer and key handling. */
+export function mountGridDijkstra(stage: HTMLElement): () => void {
+  return mountGridPlayer(stage, {
+    kind: "dijkstra",
+    title: "Weighted grid Dijkstra",
+    intro: DIJKSTRA_INTRO,
+    preset: DEFAULT_WEIGHTED_GRID,
+    run: (text) => {
+      const parsed = parseWeightedGrid(text);
+      return gridDijkstraSteps(parsed.grid, parsed.start, parsed.goal, parsed.weights);
+    },
+    frame: gridDijkstraFrame,
+    caption: gridDijkstraResultLabel,
+    code: GRID_DIJKSTRA_CODE,
+    predict: null,
   });
 }
 
@@ -127,7 +154,7 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
 
   const form = document.createElement("form");
   form.className = "controls";
-  const gridLabel = area("Grid", "grid", DEFAULT_GRID);
+  const gridLabel = area("Grid", "grid", player.preset);
   const gridInput = gridLabel.querySelector("textarea");
   if (!gridInput) throw new Error("Missing grid input");
   const runButton = document.createElement("button");
@@ -298,7 +325,7 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
     board.style.width = `${frame.width}px`;
     board.replaceChildren(...renderRows(frame, player.kind));
     result.classList.toggle("is-blocked", frame.blocked);
-    result.textContent = gridResultLabel(current, player.kind);
+    result.textContent = player.caption(current);
     renderPredict();
   };
 
@@ -427,8 +454,7 @@ function mountGridPlayer<Step extends GridCaptionStep>(stage: HTMLElement, playe
   const run = (): void => {
     let nextSteps: Step[];
     try {
-      const parsed = parseGrid(gridInput.value);
-      nextSteps = player.run(parsed.grid, parsed.start, parsed.goal);
+      nextSteps = player.run(gridInput.value);
     } catch (cause) {
       showError(cause instanceof Error ? cause.message : "The grid search failed.");
       return;
@@ -521,26 +547,52 @@ function legendItem(kind: string, text: string): HTMLLIElement {
 }
 
 function renderRows(frame: GridFrame, kind: GridSearchKind): HTMLElement[] {
+  const size = frame.cellSize ?? GRID_CELL_SIZE;
   return frame.cells.map((line) => {
     const row = document.createElement("div");
     row.className = "grid-row";
     row.setAttribute("role", "row");
     row.style.gap = `${GRID_CELL_GAP}px`;
-    row.replaceChildren(...line.map((cell) => renderCell(cell, kind)));
+    row.replaceChildren(...line.map((cell) => renderCell(cell, kind, size)));
     return row;
   });
 }
 
-function renderCell(cell: GridCellView, kind: GridSearchKind): HTMLElement {
+function renderCell(cell: GridCellView, kind: GridSearchKind, size: number): HTMLElement {
   const element = document.createElement("div");
   element.className = `grid-cell is-${cell.shade}`;
   element.setAttribute("role", "gridcell");
   element.setAttribute("aria-label", gridCellLabel(cell, kind));
-  element.style.width = `${GRID_CELL_SIZE}px`;
-  element.style.height = `${GRID_CELL_SIZE}px`;
+  element.style.width = `${size}px`;
+  element.style.height = `${size}px`;
+  if (cell.weight !== undefined && cell.shade !== "wall") {
+    element.classList.add("is-weighted");
+    const weight = document.createElement("span");
+    weight.className = "cell-weight";
+    weight.textContent = weightedMark(cell);
+    const distance = document.createElement("span");
+    distance.className = "cell-distance";
+    if (cell.distance !== undefined && cell.distance !== null) {
+      distance.textContent = formatCellNumber(cell.distance);
+    }
+    element.append(weight, distance);
+    return element;
+  }
   const mark = marker(cell);
   if (mark !== "") element.textContent = mark;
   return element;
+}
+
+function weightedMark(cell: GridCellView): string {
+  const weight = formatCellNumber(cell.weight ?? 0);
+  if (cell.start && cell.goal) return `@ ${weight}`;
+  if (cell.start) return `S ${weight}`;
+  if (cell.goal) return `G ${weight}`;
+  return weight;
+}
+
+function formatCellNumber(value: number): string {
+  return Object.is(value, -0) ? "0" : String(value);
 }
 
 function marker(cell: GridCellView): string {

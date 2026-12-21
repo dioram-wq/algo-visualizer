@@ -1101,10 +1101,39 @@ h2 {
   color: #1c1915;
 }
 
-.grid-cell.is-visited {
+.grid-cell.is-visited,
+.grid-cell.is-settled {
   background: var(--move);
   border-color: var(--move);
   color: var(--accent-ink);
+}
+
+.grid-cell.is-weighted {
+  flex-direction: column;
+  gap: 2px;
+  line-height: 1.05;
+}
+
+.grid-cell.is-weighted .cell-weight,
+.grid-cell.is-weighted .cell-distance {
+  white-space: nowrap;
+}
+
+.grid-cell.is-weighted .cell-weight {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.grid-cell.is-weighted .cell-distance {
+  min-height: 13px;
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.82;
+}
+
+.grid-cell.is-open.is-weighted .cell-distance:not(:empty) {
+  color: var(--accent);
+  opacity: 1;
 }
 
 .grid-cell.is-current {
@@ -1147,7 +1176,8 @@ h2 {
   border-color: var(--mid);
 }
 
-.swatch.is-visited {
+.swatch.is-visited,
+.swatch.is-settled {
   background: var(--move);
   border-color: var(--move);
 }

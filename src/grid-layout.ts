@@ -1,14 +1,31 @@
 import type { GridBfsAction, GridBfsStep, GridCell, GridPoint } from "./algorithms/grid-bfs.ts";
 import type { GridDfsAction, GridDfsStep } from "./algorithms/grid-dfs.ts";
+import type { GridDijkstraAction, GridDijkstraEntry, GridDijkstraStep } from "./algorithms/grid-dijkstra.ts";
 
 /** Side of one drawn cell, in pixels. */
 export const GRID_CELL_SIZE = 44;
+/**
+ * Side of one weighted cell, in pixels.
+ * Dijkstra draws a weight and a distance, so the cell is taller than a hop-search cell.
+ */
+export const GRID_WEIGHTED_CELL_SIZE = 56;
 /** Space between neighboring cells, in pixels. */
 export const GRID_CELL_GAP = 8;
 
-export type GridSearchKind = "bfs" | "dfs";
+export type GridSearchKind = "bfs" | "dfs" | "dijkstra";
 
-export type GridShade = "wall" | "open" | "frontier" | "visited" | "backtrack" | "current" | "path";
+/** Breadth-first and depth-first search. Dijkstra has its own frame. */
+type HopSearchKind = Exclude<GridSearchKind, "dijkstra">;
+
+export type GridShade =
+  | "wall"
+  | "open"
+  | "frontier"
+  | "visited"
+  | "settled"
+  | "backtrack"
+  | "current"
+  | "path";
 
 export interface GridCellView {
   readonly row: number;
@@ -16,6 +33,13 @@ export interface GridCellView {
   readonly shade: GridShade;
   readonly start: boolean;
   readonly goal: boolean;
+  /** Positive cell weight. Present on a weighted grid, including walls. */
+  readonly weight?: number;
+  /**
+   * Best distance from the start. Null when this weighted cell has not been
+   * reached. Absent on a hop search.
+   */
+  readonly distance?: number | null;
 }
 
 export interface GridFrame {
@@ -24,6 +48,8 @@ export interface GridFrame {
   readonly height: number;
   readonly reached: boolean;
   readonly blocked: boolean;
+  /** Drawn cell side, in pixels. Absent when the frame uses `GRID_CELL_SIZE`. */
+  readonly cellSize?: number;
 }
 
 export interface GridLegendItem {
@@ -95,7 +121,7 @@ export function gridResultLabel(
     readonly action: GridBfsAction | GridDfsAction;
     readonly path: readonly GridPoint[];
   },
-  kind: GridSearchKind = "bfs",
+  kind: HopSearchKind = "bfs",
 ): string {
   switch (step.action) {
     case "enqueue":
@@ -117,29 +143,51 @@ export function gridResultLabel(
   }
 }
 
+/**
+ * Short caption under a weighted grid.
+ * A found step names the lowest cost. Earlier steps name the distance of the
+ * cell just inserted, settled, or relaxed.
+ */
+export function gridDijkstraResultLabel(step: {
+  readonly action: GridDijkstraAction;
+  readonly distance: number | null;
+  readonly path: readonly GridPoint[];
+}): string {
+  switch (step.action) {
+    case "insert":
+      return `inserted, distance ${shownDistance(step.distance)}`;
+    case "settle":
+      return `settled, distance ${shownDistance(step.distance)}`;
+    case "relax":
+      return `relaxed, distance ${shownDistance(step.distance)}`;
+    case "found":
+      if (step.path.length === 0) throw new RangeError("A found step is missing its path.");
+      return `lowest-cost path, cost ${shownDistance(step.distance)}`;
+    case "no-path":
+      if (step.distance !== null) throw new RangeError("A no-path step names a distance.");
+      if (step.path.length !== 0) throw new RangeError("A no-path step names a path.");
+      return "no path";
+    default: {
+      const unexpected: never = step.action;
+      throw new Error(`Unexpected grid search action: ${String(unexpected)}`);
+    }
+  }
+}
+
 /** Accessible name for one drawn cell, including why it is colored. */
 export function gridCellLabel(cell: GridCellView, kind: GridSearchKind = "bfs"): string {
   const place = `row ${cell.row}, column ${cell.column}`;
   const name = cellName(cell);
-  switch (cell.shade) {
-    case "wall":
-    case "open":
-      return `${name} at ${place}`;
-    case "frontier":
-      return kind === "dfs" ? `${name} at ${place}, on the stack` : `${name} at ${place}, in the frontier`;
-    case "visited":
-      return `${name} at ${place}, visited`;
-    case "backtrack":
-      return `${name} at ${place}, backtracked`;
-    case "current":
-      return `${name} at ${place}, current`;
-    case "path":
-      return kind === "dfs" ? `${name} at ${place}, on the path` : `${name} at ${place}, on the shortest path`;
-    default: {
-      const unexpected: never = cell.shade;
-      throw new Error(`Unexpected grid shade: ${String(unexpected)}`);
+  const parts = [`${name} at ${place}`];
+  if (cell.weight !== undefined && cell.shade !== "wall") {
+    parts.push(`weight ${formatGridNumber(cell.weight)}`);
+    if (cell.distance !== undefined && cell.distance !== null) {
+      parts.push(`distance ${formatGridNumber(cell.distance)}`);
     }
   }
+  const state = cellState(cell.shade, kind);
+  if (state !== null) parts.push(state);
+  return parts.join(", ");
 }
 
 /** Accessible name for the whole grid at this step. */
@@ -147,14 +195,23 @@ export function gridBoardLabel(
   frame: Pick<GridFrame, "blocked" | "reached">,
   kind: GridSearchKind = "bfs",
 ): string {
-  const name = kind === "dfs" ? "Depth-first search grid" : "Breadth-first search grid";
+  const name = boardName(kind);
   if (frame.blocked) return `${name}, no path`;
-  if (frame.reached) return kind === "dfs" ? `${name}, path` : `${name}, shortest path`;
+  if (frame.reached) return `${name}, ${reachedName(kind)}`;
   return name;
 }
 
 /** Legend entries for the grid, in swatch order. Depth-first search names the stack and a backtrack. */
 export function gridLegend(kind: GridSearchKind = "bfs"): readonly GridLegendItem[] {
+  if (kind === "dijkstra") {
+    return [
+      { shade: "wall", text: "wall" },
+      { shade: "frontier", text: "frontier" },
+      { shade: "settled", text: "settled" },
+      { shade: "current", text: "current" },
+      { shade: "path", text: "path" },
+    ];
+  }
   const items: GridLegendItem[] = [
     { shade: "wall", text: "wall" },
     { shade: "frontier", text: kind === "dfs" ? "stack" : "frontier" },
@@ -165,7 +222,89 @@ export function gridLegend(kind: GridSearchKind = "bfs"): readonly GridLegendIte
   return items;
 }
 
-function drawGrid(step: GridDrawStep, kind: GridSearchKind): GridFrame {
+/**
+ * Map one Dijkstra step onto a grid of cell colors, weights, and distances.
+ * Walls stay walls. The cell this step inserted, settled, or relaxed is current.
+ * Other cells on the lowest-cost path are path, but only after the goal is settled.
+ * Cells still in the frontier are frontier, and cells already settled are settled.
+ * Every open cell carries its weight. A reached cell also carries its best distance.
+ * The step's grid and weights are not mutated.
+ */
+export function gridDijkstraFrame(step: GridDijkstraStep): GridFrame {
+  const columns = widthOf(step.grid);
+  const rows = step.grid.length;
+  assertWeightGrid(step.grid, step.weights);
+  const current = readDijkstraCurrent(step, rows, columns);
+  requireOpenPoint(step.grid, step.start, columns, "start");
+  requireOpenPoint(step.grid, step.goal, columns, "goal");
+  if (step.action === "found") {
+    if (step.path.length === 0) throw new RangeError("A found step is missing its path.");
+  } else if (step.path.length !== 0) {
+    throw new RangeError("A grid step names a path before the goal is found.");
+  }
+
+  const frontier = pointSet(
+    step.frontier.map((entry) => entry.cell),
+    rows,
+    columns,
+    "frontier",
+  );
+  const settled = pointSet(step.settled, rows, columns, "settled");
+  const path = pointSet(step.path, rows, columns, "path");
+  for (const id of frontier) {
+    if (settled.has(id)) throw new RangeError("A cell is on the frontier and in the settled cells.");
+  }
+  const reached = reachedMap(step.reached, rows, columns);
+  assertCovered(frontier, settled, reached);
+  assertFrontierDistances(step.frontier, reached);
+  if (current !== null) assertCurrent(step, current, frontier, settled, path, reached);
+
+  const cells: GridCellView[][] = [];
+  for (let row = 0; row < rows; row += 1) {
+    const line = step.grid[row];
+    const weightLine = step.weights[row];
+    if (line === undefined || weightLine === undefined) throw new RangeError("A grid frame is missing a row.");
+    const placed: GridCellView[] = [];
+    for (let column = 0; column < columns; column += 1) {
+      const cellKind = line[column];
+      const weight = weightLine[column];
+      if (cellKind !== "open" && cellKind !== "wall") {
+        throw new RangeError("A grid frame expects open or wall cells.");
+      }
+      if (weight === undefined) throw new RangeError("A grid frame is missing a weight.");
+      const id = key(row, column);
+      const onPath = path.has(id);
+      const inFrontier = frontier.has(id);
+      const inSettled = settled.has(id);
+      const isCurrent = current !== null && current.row === row && current.column === column;
+      if (cellKind === "wall" && (onPath || inFrontier || inSettled || isCurrent)) {
+        throw new RangeError("A wall is part of the search.");
+      }
+      const recorded = reached.get(id);
+      placed.push({
+        row,
+        column,
+        shade: dijkstraShade(cellKind, isCurrent, onPath, inFrontier, inSettled),
+        start: step.start.row === row && step.start.column === column,
+        goal: step.goal.row === row && step.goal.column === column,
+        weight,
+        distance: recorded === undefined ? null : recorded.distance,
+      });
+    }
+    cells.push(placed);
+  }
+
+  return {
+    cells,
+    width: gridSpan(columns, GRID_WEIGHTED_CELL_SIZE),
+    height: gridSpan(rows, GRID_WEIGHTED_CELL_SIZE),
+    reached: step.action === "found",
+    blocked: step.action === "no-path",
+    cellSize: GRID_WEIGHTED_CELL_SIZE,
+  };
+}
+
+function drawGrid(step: GridDrawStep, kind: HopSearchKind): GridFrame {
   const columns = widthOf(step.grid);
   const rows = step.grid.length;
   const current = readCurrent(step, rows, columns);
@@ -248,7 +387,75 @@ function cellName(cell: GridCellView): string {
   return "open cell";
 }
 
-function pathCaption(length: number, kind: GridSearchKind): string {
+function cellState(shade: GridShade, kind: GridSearchKind): string | null {
+  switch (shade) {
+    case "wall":
+    case "open":
+      return null;
+    case "frontier":
+      return kind === "dfs" ? "on the stack" : "in the frontier";
+    case "visited":
+      return "visited";
+    case "settled":
+      return "settled";
+    case "backtrack":
+      return "backtracked";
+    case "current":
+      return "current";
+    case "path":
+      if (kind === "dfs") return "on the path";
+      if (kind === "dijkstra") return "on the lowest-cost path";
+      return "on the shortest path";
+    default: {
+      const unexpected: never = shade;
+      throw new Error(`Unexpected grid shade: ${String(unexpected)}`);
+    }
+  }
+}
+
+function boardName(kind: GridSearchKind): string {
+  switch (kind) {
+    case "dfs":
+      return "Depth-first search grid";
+    case "dijkstra":
+      return "Dijkstra grid";
+    case "bfs":
+      return "Breadth-first search grid";
+    default: {
+      const unexpected: never = kind;
+      throw new Error(`Unexpected grid search: ${String(unexpected)}`);
+    }
+  }
+}
+
+function reachedName(kind: GridSearchKind): string {
+  switch (kind) {
+    case "dfs":
+      return "path";
+    case "dijkstra":
+      return "lowest-cost path";
+    case "bfs":
+      return "shortest path";
+    default: {
+      const unexpected: never = kind;
+      throw new Error(`Unexpected grid search: ${String(unexpected)}`);
+    }
+  }
+}
+
+function shownDistance(distance: number | null): string {
+  if (distance === null || !Number.isFinite(distance) || distance < 0) {
+    throw new RangeError("A grid step is missing its distance.");
+  }
+  return formatGridNumber(distance);
+}
+
+function formatGridNumber(value: number): string {
+  if (!Number.isFinite(value)) throw new RangeError("A grid number is not finite.");
+  return Object.is(value, -0) ? "0" : String(value);
+}
+
+function pathCaption(length: number, kind: HopSearchKind): string {
   const distance = length - 1;
   const name = kind === "dfs" ? "path" : "shortest path";
   if (distance === 1) return `${name}, 1 step`;
@@ -277,8 +484,125 @@ function shadeOf(
   return "open";
 }
 
-function gridSpan(count: number): number {
-  return count * GRID_CELL_SIZE + Math.max(0, count - 1) * GRID_CELL_GAP;
+function gridSpan(count: number, cellSize: number = GRID_CELL_SIZE): number {
+  return count * cellSize + Math.max(0, count - 1) * GRID_CELL_GAP;
+}
+
+function dijkstraShade(
+  kind: GridCell,
+  current: boolean,
+  onPath: boolean,
+  inFrontier: boolean,
+  inSettled: boolean,
+): GridShade {
+  if (kind === "wall") return "wall";
+  if (current) return "current";
+  if (onPath) return "path";
+  if (inFrontier) return "frontier";
+  if (inSettled) return "settled";
+  return "open";
+}
+
+function readDijkstraCurrent(step: GridDijkstraStep, rows: number, columns: number): GridPoint | null {
+  if (step.action === "no-path") {
+    if (step.cell !== null) throw new RangeError("A no-path step names a cell.");
+    if (step.distance !== null) throw new RangeError("A no-path step names a distance.");
+    return null;
+  }
+  if (step.cell === null) throw new RangeError("A grid step is missing its cell.");
+  requireInside(step.cell, rows, columns, "current");
+  shownDistance(step.distance);
+  return step.cell;
+}
+
+function assertWeightGrid(grid: readonly (readonly GridCell[])[], weights: readonly (readonly number[])[]): void {
+  if (weights.length !== grid.length) throw new RangeError("The weight grid does not match the cell grid.");
+  for (let row = 0; row < grid.length; row += 1) {
+    const cells = grid[row];
+    const line = weights[row];
+    if (cells === undefined || line === undefined || line.length !== cells.length) {
+      throw new RangeError("The weight grid does not match the cell grid.");
+    }
+    for (const weight of line) {
+      if (typeof weight !== "number" || !Number.isFinite(weight) || !(weight > 0)) {
+        throw new RangeError("A weight is not a positive finite number.");
+      }
+    }
+  }
+}
+
+function reachedMap(
+  entries: readonly GridDijkstraEntry[],
+  rows: number,
+  columns: number,
+): Map<string, GridDijkstraEntry> {
+  const seen = new Map<string, GridDijkstraEntry>();
+  for (const entry of entries) {
+    requireInside(entry.cell, rows, columns, "reached");
+    if (!Number.isFinite(entry.distance) || entry.distance < 0) {
+      throw new RangeError("A reached distance is not usable.");
+    }
+    const id = key(entry.cell.row, entry.cell.column);
+    if (seen.has(id)) throw new RangeError("A reached cell is repeated.");
+    seen.set(id, entry);
+  }
+  return seen;
+}
+
+function assertCovered(
+  frontier: ReadonlySet<string>,
+  settled: ReadonlySet<string>,
+  reached: ReadonlyMap<string, GridDijkstraEntry>,
+): void {
+  if (frontier.size + settled.size !== reached.size) {
+    throw new RangeError("The frontier and the settled cells do not cover the reached cells.");
+  }
+  for (const id of reached.keys()) {
+    const waiting = frontier.has(id);
+    const done = settled.has(id);
+    if (waiting === done) throw new RangeError("A reached cell is not exactly settled or waiting.");
+  }
+}
+
+function assertFrontierDistances(
+  frontier: readonly GridDijkstraEntry[],
+  reached: ReadonlyMap<string, GridDijkstraEntry>,
+): void {
+  for (const entry of frontier) {
+    const recorded = reached.get(key(entry.cell.row, entry.cell.column));
+    if (recorded === undefined) throw new RangeError("A frontier cell is missing from the reached cells.");
+    if (recorded.distance !== entry.distance) {
+      throw new RangeError("A frontier distance does not match the reached cell.");
+    }
+  }
+}
+
+function assertCurrent(
+  step: GridDijkstraStep,
+  current: GridPoint,
+  frontier: ReadonlySet<string>,
+  settled: ReadonlySet<string>,
+  path: ReadonlySet<string>,
+  reached: ReadonlyMap<string, GridDijkstraEntry>,
+): void {
+  const id = key(current.row, current.column);
+  const recorded = reached.get(id);
+  if (recorded === undefined) throw new RangeError("The current cell has not been reached.");
+  if (recorded.distance !== step.distance) {
+    throw new RangeError("The current distance does not match the reached cell.");
+  }
+  if (step.action === "insert" || step.action === "relax") {
+    if (!frontier.has(id)) throw new RangeError("A frontier step leaves its cell out of the frontier.");
+    if (settled.has(id)) throw new RangeError("A frontier step settles its cell.");
+    return;
+  }
+  if (step.action === "settle" || step.action === "found") {
+    if (!settled.has(id)) throw new RangeError("A settled cell is missing from the settled cells.");
+    if (frontier.has(id)) throw new RangeError("A settled cell is still on the frontier.");
+  }
+  if (step.action === "found" && !path.has(id)) {
+    throw new RangeError("A found step leaves the goal off the path.");
+  }
 }
 
 function widthOf(grid: readonly (readonly GridCell[])[]): number {
@@ -348,7 +672,7 @@ function pointSet(
 function assertDisjoint(
   frontier: ReadonlySet<string>,
   visited: ReadonlySet<string>,
-  kind: GridSearchKind,
+  kind: HopSearchKind,
 ): void {
   for (const id of frontier) {
     if (visited.has(id)) {

@@ -1,18 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { gridBfsSteps, type GridBfsStep, type GridPoint } from "./algorithms/grid-bfs.ts";
 import { gridDfsSteps, type GridDfsStep } from "./algorithms/grid-dfs.ts";
+import { gridDijkstraSteps } from "./algorithms/grid-dijkstra.ts";
 import {
   gridBoardLabel,
   gridCellLabel,
   gridDfsFrame,
+  gridDijkstraFrame,
+  gridDijkstraResultLabel,
   gridFrame,
   gridLegend,
   gridResultLabel,
   GRID_CELL_GAP,
   GRID_CELL_SIZE,
+  GRID_WEIGHTED_CELL_SIZE,
   type GridFrame,
 } from "./grid-layout.ts";
 import { parseGrid } from "./parse-grid.ts";
+import { DEFAULT_WEIGHTED_GRID, parseWeightedGrid } from "./parse-weighted-grid.ts";
 import { DEFAULT_GRID } from "./grid-view.ts";
 
 function at(row: number, column: number): GridPoint {
@@ -21,6 +26,10 @@ function at(row: number, column: number): GridPoint {
 
 function colors(frame: GridFrame): string[][] {
   return frame.cells.map((row) => row.map((cell) => cell.shade));
+}
+
+function distances(frame: GridFrame): (number | null)[][] {
+  return frame.cells.map((row) => row.map((cell) => (cell.distance === undefined ? null : cell.distance)));
 }
 
 describe("gridFrame", () => {
@@ -430,5 +439,331 @@ describe("default grid trace", () => {
     expect(found.reached).toBe(true);
     expect(found.cells[2]?.[3]).toMatchObject({ shade: "current", goal: true });
     expect(found.cells.flat().filter((cell) => cell.shade === "path")).toHaveLength(5);
+  });
+});
+
+describe("gridDijkstraFrame", () => {
+  const source = [
+    ["open", "open", "open"],
+    ["open", "open", "open"],
+  ] as const;
+  const weight = [
+    [1, 9, 1],
+    [1, 1, 1],
+  ];
+  const steps = gridDijkstraSteps(source, at(0, 0), at(0, 2), weight);
+
+  it("colors the frontier, the settled cells, the current cell, and the lowest-cost path", () => {
+    const before = source.map((row) => row.slice());
+    const beforeWeights = weight.map((row) => row.slice());
+    const first = steps[0];
+    if (first === undefined) throw new Error("missing the first step");
+    const opening = gridDijkstraFrame(first);
+    expect(colors(opening)).toEqual([
+      ["current", "open", "open"],
+      ["open", "open", "open"],
+    ]);
+    expect(opening.cells[0]?.[0]).toMatchObject({ start: true, goal: false, weight: 1, distance: 0 });
+    expect(opening.cells[0]?.[1]).toMatchObject({ weight: 9, distance: null, shade: "open" });
+    expect(opening.cells[0]?.[2]).toMatchObject({ start: false, goal: true, weight: 1, distance: null });
+    expect(opening.reached).toBe(false);
+    expect(opening.blocked).toBe(false);
+    expect(opening.cellSize).toBe(GRID_WEIGHTED_CELL_SIZE);
+    expect(opening.width).toBe(3 * GRID_WEIGHTED_CELL_SIZE + 2 * GRID_CELL_GAP);
+    expect(opening.height).toBe(2 * GRID_WEIGHTED_CELL_SIZE + GRID_CELL_GAP);
+    expect(source).toEqual(before);
+    expect(weight).toEqual(beforeWeights);
+
+    const relaxed = steps.find((step) => step.action === "relax" && step.cell?.row === 1 && step.cell.column === 0);
+    if (relaxed === undefined) throw new Error("missing a relaxation");
+    expect(colors(gridDijkstraFrame(relaxed))).toEqual([
+      ["settled", "frontier", "open"],
+      ["current", "open", "open"],
+    ]);
+    expect(gridDijkstraFrame(relaxed).cells[0]?.[1]).toMatchObject({ shade: "frontier", distance: 9, weight: 9 });
+    expect(gridDijkstraFrame(relaxed).cells[1]?.[0]).toMatchObject({ shade: "current", distance: 1, weight: 1 });
+
+    const found = steps.at(-1);
+    if (found === undefined) throw new Error("missing the path");
+    const frame = gridDijkstraFrame(found);
+    expect(frame.reached).toBe(true);
+    expect(frame.blocked).toBe(false);
+    expect(colors(frame)).toEqual([
+      ["path", "frontier", "current"],
+      ["path", "path", "path"],
+    ]);
+    expect(frame.cells[0]?.[1]).toMatchObject({ shade: "frontier", distance: 9, weight: 9 });
+    expect(frame.cells[0]?.[2]).toMatchObject({ goal: true, shade: "current", distance: 4, weight: 1 });
+    expect(frame.cells[1]?.[1]).toMatchObject({ shade: "path", distance: 2, weight: 1 });
+    expect(distances(frame)).toEqual([
+      [0, 9, 4],
+      [1, 2, 3],
+    ]);
+  });
+
+  it("draws a fractional weight and distance", () => {
+    const fractional = gridDijkstraSteps(source, at(0, 0), at(0, 2), [
+      [4, 0.5, 0.5],
+      [1, 1, 1],
+    ]);
+    const half = fractional.find((step) => step.distance === 0.5);
+    if (half === undefined) throw new Error("missing a fractional distance");
+    const frame = gridDijkstraFrame(half);
+    expect(frame.cells[0]?.[1]).toMatchObject({ weight: 0.5, distance: 0.5, shade: "current" });
+    expect(gridDijkstraResultLabel(half)).toBe("relaxed, distance 0.5");
+  });
+
+  it("leaves a blocked goal open and names no current cell", () => {
+    const blocked = gridDijkstraSteps(
+      [
+        ["open", "wall"],
+        ["wall", "open"],
+      ],
+      at(0, 0),
+      at(1, 1),
+      [
+        [1, 1],
+        [1, 1],
+      ],
+    );
+    const last = blocked.at(-1);
+    if (last === undefined) throw new Error("missing the last step");
+    expect(last.action).toBe("no-path");
+    const frame = gridDijkstraFrame(last);
+    expect(frame.blocked).toBe(true);
+    expect(frame.reached).toBe(false);
+    expect(colors(frame)).toEqual([
+      ["settled", "wall"],
+      ["wall", "open"],
+    ]);
+    expect(frame.cells[0]?.[0]).toMatchObject({ start: true, shade: "settled", distance: 0, weight: 1 });
+    expect(frame.cells[1]?.[1]).toMatchObject({ goal: true, shade: "open", distance: null, weight: 1 });
+    expect(frame.cells[0]?.[1]).toMatchObject({ shade: "wall", weight: 1, distance: null });
+    expect(frame.width).toBe(2 * GRID_WEIGHTED_CELL_SIZE + GRID_CELL_GAP);
+    expect(frame.height).toBe(2 * GRID_WEIGHTED_CELL_SIZE + GRID_CELL_GAP);
+  });
+
+  it("colors a cell that is both the start and the goal", () => {
+    const same = gridDijkstraSteps([["open"]], at(0, 0), at(0, 0), [[4]]);
+    expect(same.map((step) => step.action)).toEqual(["insert", "found"]);
+    const done = same[1];
+    if (done === undefined) throw new Error("missing the found step");
+    const frame = gridDijkstraFrame(done);
+    expect(frame.reached).toBe(true);
+    expect(frame.cells).toEqual([
+      [{ row: 0, column: 0, shade: "current", start: true, goal: true, weight: 4, distance: 0 }],
+    ]);
+    expect(frame.width).toBe(GRID_WEIGHTED_CELL_SIZE);
+    expect(frame.height).toBe(GRID_WEIGHTED_CELL_SIZE);
+    expect(gridDijkstraResultLabel(done)).toBe("lowest-cost path, cost 0");
+  });
+
+  it("keeps a wall blocked while the search goes around it", () => {
+    const walled = gridDijkstraSteps(
+      [
+        ["open", "wall", "open"],
+        ["open", "open", "open"],
+      ],
+      at(0, 0),
+      at(0, 2),
+      [
+        [1, 1, 1],
+        [1, 1, 1],
+      ],
+    );
+    for (const step of walled) {
+      const frame = gridDijkstraFrame(step);
+      expect(frame.cells[0]?.[1]?.shade).toBe("wall");
+      expect(frame.cells[0]?.[1]).toMatchObject({ weight: 1, distance: null, start: false, goal: false });
+    }
+    const found = walled.at(-1);
+    expect(found?.action).toBe("found");
+    expect(found?.path.some((point) => point.row === 0 && point.column === 1)).toBe(false);
+  });
+
+  it("rejects a step that cannot be drawn", () => {
+    const opening = steps[0];
+    const found = steps.at(-1);
+    const blocked = gridDijkstraSteps(
+      [
+        ["open", "wall"],
+        ["wall", "open"],
+      ],
+      at(0, 0),
+      at(1, 1),
+    ).at(-1);
+    const queued = opening?.frontier[0];
+    if (opening === undefined || found === undefined || blocked === undefined || queued === undefined) {
+      throw new Error("missing a step");
+    }
+
+    expect(() => gridDijkstraFrame({ ...opening, path: [at(0, 0)] })).toThrow(/path before the goal/);
+    expect(() => gridDijkstraFrame({ ...found, path: [] })).toThrow(/missing its path/);
+    expect(() => gridDijkstraFrame({ ...opening, cell: null })).toThrow(/missing its cell/);
+    expect(() => gridDijkstraFrame({ ...blocked, cell: at(0, 0) })).toThrow(/no-path step names a cell/);
+    expect(() => gridDijkstraFrame({ ...blocked, distance: 1 })).toThrow(/no-path step names a distance/);
+    expect(() =>
+      gridDijkstraFrame({
+        ...opening,
+        frontier: [{ cell: at(4, 0), distance: 0, parent: null }],
+      }),
+    ).toThrow(/frontier cell is off the grid/);
+    expect(() =>
+      gridDijkstraFrame({
+        ...opening,
+        frontier: [queued, queued],
+      }),
+    ).toThrow(/frontier cell is repeated/);
+    expect(() => gridDijkstraFrame({ ...opening, settled: [at(0, 0)] })).toThrow(/frontier and in the settled/);
+    expect(() => gridDijkstraFrame({ ...opening, distance: 3 })).toThrow(/distance does not match/);
+    expect(() => gridDijkstraFrame({ ...found, path: [found.start] })).toThrow(/goal off the path/);
+
+    const walled = opening.grid.map((row) => row.slice());
+    const top = walled[0];
+    if (top === undefined) throw new Error("missing a row");
+    top[0] = "wall";
+    expect(() => gridDijkstraFrame({ ...opening, grid: walled })).toThrow(/start cell is a wall/);
+
+    expect(() =>
+      gridDijkstraFrame({
+        ...opening,
+        grid: [
+          ["open", "open"],
+          ["open"],
+        ],
+      }),
+    ).toThrow(/rectangular/);
+    expect(() => gridDijkstraFrame({ ...opening, goal: at(3, 3) })).toThrow(/goal cell is off the grid/);
+    expect(() => gridDijkstraFrame({ ...opening, weights: [[1, 9]] })).toThrow(/does not match the cell grid/);
+    const broken = opening.weights.map((row) => row.slice());
+    const brokenTop = broken[0];
+    if (brokenTop === undefined) throw new Error("missing a weight row");
+    brokenTop[1] = 0;
+    expect(() => gridDijkstraFrame({ ...opening, weights: broken })).toThrow(/positive finite/);
+    expect(() =>
+      gridDijkstraFrame({
+        ...opening,
+        frontier: [{ ...queued, distance: 4 }],
+      }),
+    ).toThrow(/frontier distance does not match/);
+  });
+});
+
+describe("grid Dijkstra labels", () => {
+  it("names the distance, the cost, and the settled cell", () => {
+    expect(gridDijkstraResultLabel({ action: "insert", distance: 0, path: [] })).toBe("inserted, distance 0");
+    expect(gridDijkstraResultLabel({ action: "settle", distance: 1, path: [] })).toBe("settled, distance 1");
+    expect(gridDijkstraResultLabel({ action: "relax", distance: 9, path: [] })).toBe("relaxed, distance 9");
+    expect(gridDijkstraResultLabel({ action: "relax", distance: 0.5, path: [] })).toBe("relaxed, distance 0.5");
+    expect(
+      gridDijkstraResultLabel({ action: "found", distance: 4, path: [at(0, 0), at(1, 0), at(0, 2)] }),
+    ).toBe("lowest-cost path, cost 4");
+    expect(gridDijkstraResultLabel({ action: "no-path", distance: null, path: [] })).toBe("no path");
+    expect(() => gridDijkstraResultLabel({ action: "found", distance: 4, path: [] })).toThrow(/missing its path/);
+    expect(() => gridDijkstraResultLabel({ action: "insert", distance: null, path: [] })).toThrow(/missing its distance/);
+    expect(() => gridDijkstraResultLabel({ action: "no-path", distance: 1, path: [] })).toThrow(/names a distance/);
+
+    expect(
+      gridCellLabel(
+        { row: 0, column: 1, shade: "open", start: false, goal: false, weight: 9, distance: null },
+        "dijkstra",
+      ),
+    ).toBe("open cell at row 0, column 1, weight 9");
+    expect(
+      gridCellLabel(
+        { row: 0, column: 0, shade: "current", start: true, goal: false, weight: 1, distance: 0 },
+        "dijkstra",
+      ),
+    ).toBe("start at row 0, column 0, weight 1, distance 0, current");
+    expect(
+      gridCellLabel(
+        { row: 0, column: 1, shade: "frontier", start: false, goal: false, weight: 9, distance: 9 },
+        "dijkstra",
+      ),
+    ).toBe("open cell at row 0, column 1, weight 9, distance 9, in the frontier");
+    expect(
+      gridCellLabel(
+        { row: 1, column: 0, shade: "settled", start: false, goal: false, weight: 1, distance: 1 },
+        "dijkstra",
+      ),
+    ).toBe("open cell at row 1, column 0, weight 1, distance 1, settled");
+    expect(
+      gridCellLabel(
+        { row: 1, column: 1, shade: "path", start: false, goal: false, weight: 1, distance: 2 },
+        "dijkstra",
+      ),
+    ).toBe("open cell at row 1, column 1, weight 1, distance 2, on the lowest-cost path");
+    expect(
+      gridCellLabel(
+        { row: 0, column: 2, shade: "current", start: false, goal: true, weight: 1, distance: 4 },
+        "dijkstra",
+      ),
+    ).toBe("goal at row 0, column 2, weight 1, distance 4, current");
+    expect(
+      gridCellLabel(
+        { row: 0, column: 0, shade: "current", start: true, goal: true, weight: 4, distance: 0 },
+        "dijkstra",
+      ),
+    ).toBe("start and goal at row 0, column 0, weight 4, distance 0, current");
+    expect(
+      gridCellLabel(
+        { row: 0, column: 1, shade: "wall", start: false, goal: false, weight: 1, distance: null },
+        "dijkstra",
+      ),
+    ).toBe("wall at row 0, column 1");
+
+    expect(gridBoardLabel({ blocked: false, reached: false }, "dijkstra")).toBe("Dijkstra grid");
+    expect(gridBoardLabel({ blocked: false, reached: true }, "dijkstra")).toBe("Dijkstra grid, lowest-cost path");
+    expect(gridBoardLabel({ blocked: true, reached: false }, "dijkstra")).toBe("Dijkstra grid, no path");
+
+    expect(gridLegend("dijkstra")).toEqual([
+      { shade: "wall", text: "wall" },
+      { shade: "frontier", text: "frontier" },
+      { shade: "settled", text: "settled" },
+      { shade: "current", text: "current" },
+      { shade: "path", text: "path" },
+    ]);
+  });
+});
+
+describe("default weighted grid trace", () => {
+  it("plays around the heavy cell instead of taking the fewest hops", () => {
+    const parsed = parseWeightedGrid(DEFAULT_WEIGHTED_GRID);
+    const trace = gridDijkstraSteps(parsed.grid, parsed.start, parsed.goal, parsed.weights);
+    const hops = gridBfsSteps(parsed.grid, parsed.start, parsed.goal);
+    expect(trace.some((step) => step.action === "insert")).toBe(true);
+    expect(trace.some((step) => step.action === "settle")).toBe(true);
+    expect(trace.some((step) => step.action === "relax")).toBe(true);
+    const last = trace.at(-1);
+    const hopLast = hops.at(-1);
+    expect(last?.action).toBe("found");
+    expect(hopLast?.action).toBe("found");
+    expect(last?.path).toHaveLength(5);
+    expect(hopLast?.path).toHaveLength(3);
+    expect(last?.distance).toBe(4);
+    expect(last?.path.some((point) => point.row === 0 && point.column === 1)).toBe(false);
+    expect(hopLast?.path.some((point) => point.row === 0 && point.column === 1)).toBe(true);
+    for (const step of trace) {
+      const frame = gridDijkstraFrame(step);
+      expect(frame.cells.flat().filter((cell) => cell.start)).toHaveLength(1);
+      expect(frame.cells.flat().filter((cell) => cell.goal)).toHaveLength(1);
+      expect(frame.cells[0]?.[1]).toMatchObject({ weight: 9 });
+      for (const point of step.frontier) {
+        const cell = frame.cells[point.cell.row]?.[point.cell.column];
+        if (cell?.shade !== "current") expect(cell?.shade).toBe("frontier");
+        expect(cell?.distance).toBe(point.distance);
+      }
+      for (const point of step.settled) {
+        const cell = frame.cells[point.row]?.[point.column];
+        if (cell?.shade !== "current" && cell?.shade !== "path") expect(cell?.shade).toBe("settled");
+      }
+    }
+    if (last === undefined) throw new Error("missing the path");
+    const found = gridDijkstraFrame(last);
+    expect(found.reached).toBe(true);
+    expect(found.cells[0]?.[2]).toMatchObject({ shade: "current", goal: true, distance: 4 });
+    expect(found.cells.flat().filter((cell) => cell.shade === "path")).toHaveLength(4);
+    expect(found.cells[0]?.[1]?.shade).toBe("frontier");
+    expect(gridDijkstraResultLabel(last)).toBe("lowest-cost path, cost 4");
   });
 });

@@ -4,6 +4,7 @@ import { GRID_DIJKSTRA_CODE, gridDijkstraSteps } from "./algorithms/grid-dijkstr
 import { createCodePanel, type CodeListing } from "./code-panel.ts";
 import { buildGridBfsQuestion, checkGridBfsAnswer } from "./grid-bfs-predict.ts";
 import { buildGridDfsQuestion, checkGridDfsAnswer } from "./grid-dfs-predict.ts";
+import { buildGridDijkstraQuestion, checkGridDijkstraAnswer } from "./grid-dijkstra-predict.ts";
 import {
   gridBoardLabel,
   gridCellLabel,
@@ -78,7 +79,7 @@ interface GridPlayer<Step extends GridCaptionStep> {
   readonly code: CodeListing | null;
   /**
    * Predict-next-step check, or null when this search does not ask yet.
-   * Breadth-first search and depth-first search ask. Dijkstra does not ask yet.
+   * Breadth-first search, depth-first search, and Dijkstra ask.
    */
   readonly predict: GridPredict<Step> | null;
 }
@@ -139,7 +140,10 @@ export function mountGridDijkstra(stage: HTMLElement): () => void {
     frame: gridDijkstraFrame,
     caption: gridDijkstraResultLabel,
     code: GRID_DIJKSTRA_CODE,
-    predict: null,
+    predict: {
+      build: buildGridDijkstraQuestion,
+      check: checkGridDijkstraAnswer,
+    },
   });
 }
 

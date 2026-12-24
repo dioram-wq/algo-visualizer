@@ -39,6 +39,12 @@ import {
   type GridDijkstraStep,
 } from "./grid-dijkstra.ts";
 import {
+  GRID_ASTAR_CODE,
+  gridAstarSteps,
+  type GridAstarAction,
+  type GridAstarStep,
+} from "./grid-astar.ts";
+import {
   LINKED_LIST_CODE,
   linkedListSteps,
   type LinkedListAction,
@@ -196,6 +202,14 @@ const GRID_DIJKSTRA_TEXT: Record<GridDijkstraAction, string> = {
   "no-path": "    there is no path",
 };
 
+const GRID_ASTAR_TEXT: Record<GridAstarAction, string> = {
+  insert: "    insert the start with g 0",
+  settle: "        settle the cell with the lowest f",
+  found: "        if the cell is the goal then return the lowest-cost path",
+  relax: "                relax that neighbor",
+  "no-path": "    there is no path",
+};
+
 /** A scan swap leaves the pivot at the end. Seating it records the pivot on the left. */
 function quickSortLineText(step: QuickSortStep): string {
   if (step.action === "swap" && step.pivot !== null && step.pivot === step.left) {
@@ -315,6 +329,11 @@ function gridDfsLineText(step: GridDfsStep): string {
 /** Insert, settle, goal, relax, and an empty frontier are different lines. */
 function gridDijkstraLineText(step: GridDijkstraStep): string {
   return GRID_DIJKSTRA_TEXT[step.action];
+}
+
+/** Insert, settle, goal, relax, and an empty frontier are different lines. */
+function gridAstarLineText(step: GridAstarStep): string {
+  return GRID_ASTAR_TEXT[step.action];
 }
 
 function gridCells(rows: readonly string[]): GridCell[][] {
@@ -1768,6 +1787,169 @@ describe("grid Dijkstra step lines", () => {
       expect(steps.length).toBeGreaterThan(0);
       for (const step of steps) {
         expectLine(GRID_DIJKSTRA_CODE, step.line, gridDijkstraLineText(step));
+        seen.add(step.action);
+        if (step.action === "insert") {
+          sawInsert = true;
+          insertLine = step.line;
+        }
+        if (step.action === "settle") {
+          sawSettle = true;
+          settleLine = step.line;
+        }
+        if (step.action === "relax") {
+          sawRelax = true;
+          relaxLine = step.line;
+        }
+        if (step.action === "found") {
+          sawFound = true;
+          foundLine = step.line;
+        }
+        if (step.action === "no-path") {
+          sawNoPath = true;
+          noPathLine = step.line;
+        }
+      }
+    }
+    expect([...seen].sort()).toEqual(["found", "insert", "no-path", "relax", "settle"]);
+    expect(sawInsert).toBe(true);
+    expect(sawSettle).toBe(true);
+    expect(sawRelax).toBe(true);
+    expect(sawFound).toBe(true);
+    expect(sawNoPath).toBe(true);
+    expect(insertLine).not.toBeNull();
+    expect(settleLine).not.toBeNull();
+    expect(relaxLine).not.toBeNull();
+    expect(foundLine).not.toBeNull();
+    expect(noPathLine).not.toBeNull();
+    expect(new Set([insertLine, settleLine, relaxLine, foundLine, noPathLine]).size).toBe(5);
+  });
+});
+
+describe("grid A* step lines", () => {
+  it("lists the pseudocode the panel shows", () => {
+    expect([...GRID_ASTAR_CODE.lines]).toEqual([
+      "A*(start, goal)",
+      "    insert the start with g 0",
+      "    while the frontier is not empty",
+      "        settle the cell with the lowest f",
+      "        if the cell is the goal then return the lowest-cost path",
+      "        for each open neighbor",
+      "            if the path through this cell is cheaper",
+      "                relax that neighbor",
+      "    there is no path",
+    ]);
+  });
+
+  it("points the opening insert, each settlement, and each relaxation at their lines", () => {
+    const steps = gridAstarSteps(gridCells(["..."]), gridAt(0, 0), gridAt(0, 2));
+    expect(steps.map((step) => step.action)).toEqual([
+      "insert",
+      "settle",
+      "relax",
+      "settle",
+      "relax",
+      "found",
+    ]);
+    const opening = steps[0];
+    const settled = steps.filter((step) => step.action === "settle");
+    const relaxed = steps.filter((step) => step.action === "relax");
+    expect(opening?.action).toBe("insert");
+    expect(settled.length).toBeGreaterThan(1);
+    expect(relaxed.length).toBeGreaterThan(1);
+    expect(new Set(settled.map((step) => step.line)).size).toBe(1);
+    expect(new Set(relaxed.map((step) => step.line)).size).toBe(1);
+    expect(opening?.line).not.toBe(settled[0]?.line);
+    expect(settled[0]?.line).not.toBe(relaxed[0]?.line);
+    expect(opening?.line).not.toBe(relaxed[0]?.line);
+    for (const step of steps) {
+      expectLine(GRID_ASTAR_CODE, step.line, gridAstarLineText(step));
+    }
+  });
+
+  it("points settling the goal at the found line, including when the start is the goal", () => {
+    const across = gridAstarSteps(gridCells([".."]), gridAt(0, 0), gridAt(0, 1));
+    expect(across.map((step) => step.action)).toEqual(["insert", "settle", "relax", "found"]);
+    const same = gridAstarSteps([["open"]], gridAt(0, 0), gridAt(0, 0));
+    expect(same.map((step) => step.action)).toEqual(["insert", "found"]);
+    expect(same.some((step) => step.action === "settle")).toBe(false);
+    const weighted = gridAstarSteps(
+      gridCells(["...", "..."]),
+      gridAt(0, 0),
+      gridAt(0, 2),
+      [
+        [1, 9, 1],
+        [1, 1, 1],
+      ],
+    );
+    for (const step of [...across, ...same, ...weighted]) {
+      expectLine(GRID_ASTAR_CODE, step.line, gridAstarLineText(step));
+    }
+    const acrossFound = across.at(-1);
+    const sameFound = same.at(-1);
+    const weightedFound = weighted.at(-1);
+    expect(acrossFound?.action).toBe("found");
+    expect(sameFound?.action).toBe("found");
+    expect(weightedFound?.action).toBe("found");
+    expect(acrossFound?.line).toBe(sameFound?.line);
+    expect(acrossFound?.line).toBe(weightedFound?.line);
+    expect(across.find((step) => step.action === "settle")?.line).not.toBe(acrossFound?.line);
+    expect(weighted.find((step) => step.action === "relax")?.line).not.toBe(weightedFound?.line);
+    expect(same[0]?.line).not.toBe(sameFound?.line);
+  });
+
+  it("points an empty frontier at the no-path line", () => {
+    const blocked = gridAstarSteps(gridCells([".#", "#."]), gridAt(0, 0), gridAt(1, 1));
+    const region = gridAstarSteps(gridCells(["..#", "###", "..."]), gridAt(0, 0), gridAt(2, 2));
+    expect(blocked.map((step) => step.action)).toEqual(["insert", "settle", "no-path"]);
+    expect(region.map((step) => step.action)).toEqual(["insert", "settle", "relax", "settle", "no-path"]);
+    for (const step of [...blocked, ...region]) {
+      expectLine(GRID_ASTAR_CODE, step.line, gridAstarLineText(step));
+    }
+    expect(blocked.at(-1)?.line).toBe(region.at(-1)?.line);
+    expect(blocked.find((step) => step.action === "settle")?.line).not.toBe(blocked.at(-1)?.line);
+    expect(region.find((step) => step.action === "relax")?.line).not.toBe(region.at(-1)?.line);
+  });
+
+  it("keeps every action inside the listing", () => {
+    const scripts: {
+      grid: readonly (readonly GridCell[])[];
+      start: GridPoint;
+      goal: GridPoint;
+      weights?: readonly (readonly number[])[];
+    }[] = [
+      { grid: [["open"]], start: gridAt(0, 0), goal: gridAt(0, 0) },
+      { grid: gridCells([".#", "#."]), start: gridAt(0, 0), goal: gridAt(1, 1) },
+      { grid: gridCells(["..#", "###", "..."]), start: gridAt(0, 0), goal: gridAt(2, 2) },
+      { grid: gridCells(["...", "..."]), start: gridAt(0, 0), goal: gridAt(0, 2) },
+      {
+        grid: gridCells(["...", "..."]),
+        start: gridAt(0, 0),
+        goal: gridAt(0, 2),
+        weights: [
+          [1, 9, 1],
+          [1, 1, 1],
+        ],
+      },
+      { grid: gridCells([".", "."]), start: gridAt(1, 0), goal: gridAt(0, 0) },
+      { grid: gridCells([".."]), start: gridAt(0, 1), goal: gridAt(0, 0) },
+      { grid: gridCells(["...", "...", "..."]), start: gridAt(1, 1), goal: gridAt(1, 1) },
+    ];
+    const seen = new Set<GridAstarAction>();
+    let sawInsert = false;
+    let sawSettle = false;
+    let sawRelax = false;
+    let sawFound = false;
+    let sawNoPath = false;
+    let insertLine: number | null = null;
+    let settleLine: number | null = null;
+    let relaxLine: number | null = null;
+    let foundLine: number | null = null;
+    let noPathLine: number | null = null;
+    for (const script of scripts) {
+      const steps = gridAstarSteps(script.grid, script.start, script.goal, script.weights);
+      expect(steps.length).toBeGreaterThan(0);
+      for (const step of steps) {
+        expectLine(GRID_ASTAR_CODE, step.line, gridAstarLineText(step));
         seen.add(step.action);
         if (step.action === "insert") {
           sawInsert = true;

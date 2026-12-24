@@ -1115,7 +1115,8 @@ h2 {
 }
 
 .grid-cell.is-weighted .cell-weight,
-.grid-cell.is-weighted .cell-distance {
+.grid-cell.is-weighted .cell-distance,
+.grid-cell.is-weighted .cell-scores {
   white-space: nowrap;
 }
 
@@ -1124,14 +1125,16 @@ h2 {
   font-weight: 600;
 }
 
-.grid-cell.is-weighted .cell-distance {
+.grid-cell.is-weighted .cell-distance,
+.grid-cell.is-weighted .cell-scores {
   min-height: 13px;
   font-size: 11px;
   font-weight: 600;
   opacity: 0.82;
 }
 
-.grid-cell.is-open.is-weighted .cell-distance:not(:empty) {
+.grid-cell.is-open.is-weighted .cell-distance:not(:empty),
+.grid-cell.is-open.is-weighted .cell-scores:not(:empty) {
   color: var(--accent);
   opacity: 1;
 }

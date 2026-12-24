@@ -1,3 +1,4 @@
+import { GRID_ASTAR_CODE, gridAstarSteps } from "./algorithms/grid-astar.ts";
 import { GRID_BFS_CODE, gridBfsSteps, type GridPoint } from "./algorithms/grid-bfs.ts";
 import { GRID_DFS_CODE, gridDfsSteps } from "./algorithms/grid-dfs.ts";
 import { GRID_DIJKSTRA_CODE, gridDijkstraSteps } from "./algorithms/grid-dijkstra.ts";
@@ -6,6 +7,8 @@ import { buildGridBfsQuestion, checkGridBfsAnswer } from "./grid-bfs-predict.ts"
 import { buildGridDfsQuestion, checkGridDfsAnswer } from "./grid-dfs-predict.ts";
 import { buildGridDijkstraQuestion, checkGridDijkstraAnswer } from "./grid-dijkstra-predict.ts";
 import {
+  gridAstarFrame,
+  gridAstarResultLabel,
   gridBoardLabel,
   gridCellLabel,
   gridDfsFrame,
@@ -49,6 +52,9 @@ const DFS_INTRO =
 const DIJKSTRA_INTRO =
   'Dijkstra leaves the start at distance 0 and settles the closest cell in the frontier, looking up, then right, then down, then left. Stepping onto a cell costs that cell\'s weight. A wall cannot be entered. Each open cell shows its weight, and a reached cell also shows its best distance. Reaching the goal colors a lowest-cost path, which can use more hops than breadth-first search when those hops avoid a heavy cell. Draw each row on its own line. A positive integer is an open cell of that weight, "." is an open cell of weight 1, "#" is a wall, "S" is the start, and "G" is the goal. Write "S:4" or "G:4" to set that cell\'s weight, and "@" when the start and the goal are the same cell.';
 
+const ASTAR_INTRO =
+  'A* leaves the start at g 0 and settles the frontier cell with the lowest f, looking up, then right, then down, then left. h is the Manhattan distance from the cell to the goal, and f is g + h. Stepping onto a cell costs that cell\'s weight. A wall cannot be entered. Each open cell shows its weight, and a reached cell also shows its g, h, and f. Reaching the goal colors a lowest-cost path, which can use more hops than breadth-first search when those hops avoid a heavy cell. Draw each row on its own line. A positive integer is an open cell of that weight, "." is an open cell of weight 1, "#" is a wall, "S" is the start, and "G" is the goal. Write "S:4" or "G:4" to set that cell\'s weight, and "@" when the start and the goal are the same cell.';
+
 interface GridCaptionStep {
   readonly message: string;
   readonly action: string;
@@ -79,7 +85,7 @@ interface GridPlayer<Step extends GridCaptionStep> {
   readonly code: CodeListing | null;
   /**
    * Predict-next-step check, or null when this search does not ask yet.
-   * Breadth-first search, depth-first search, and Dijkstra ask.
+   * Breadth-first search, depth-first search, and Dijkstra ask. A* does not ask yet.
    */
   readonly predict: GridPredict<Step> | null;
 }
@@ -144,6 +150,24 @@ export function mountGridDijkstra(stage: HTMLElement): () => void {
       build: buildGridDijkstraQuestion,
       check: checkGridDijkstraAnswer,
     },
+  });
+}
+
+/** Mount the weighted grid A* player. The returned function stops its timer and key handling. */
+export function mountGridAstar(stage: HTMLElement): () => void {
+  return mountGridPlayer(stage, {
+    kind: "astar",
+    title: "Weighted grid A*",
+    intro: ASTAR_INTRO,
+    preset: DEFAULT_WEIGHTED_GRID,
+    run: (text) => {
+      const parsed = parseWeightedGrid(text);
+      return gridAstarSteps(parsed.grid, parsed.start, parsed.goal, parsed.weights);
+    },
+    frame: gridAstarFrame,
+    caption: gridAstarResultLabel,
+    code: GRID_ASTAR_CODE,
+    predict: null,
   });
 }
 
@@ -574,6 +598,16 @@ function renderCell(cell: GridCellView, kind: GridSearchKind, size: number): HTM
     const weight = document.createElement("span");
     weight.className = "cell-weight";
     weight.textContent = weightedMark(cell);
+    if (cell.g !== undefined || cell.h !== undefined || cell.f !== undefined) {
+      const scores = document.createElement("span");
+      scores.className = "cell-scores";
+      scores.title = "g/h/f";
+      if (cell.g !== undefined && cell.g !== null && cell.h !== undefined && cell.h !== null && cell.f !== undefined && cell.f !== null) {
+        scores.textContent = `${formatCellNumber(cell.g)}/${formatCellNumber(cell.h)}/${formatCellNumber(cell.f)}`;
+      }
+      element.append(weight, scores);
+      return element;
+    }
     const distance = document.createElement("span");
     distance.className = "cell-distance";
     if (cell.distance !== undefined && cell.distance !== null) {

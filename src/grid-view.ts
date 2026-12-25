@@ -3,6 +3,7 @@ import { GRID_BFS_CODE, gridBfsSteps, type GridPoint } from "./algorithms/grid-b
 import { GRID_DFS_CODE, gridDfsSteps } from "./algorithms/grid-dfs.ts";
 import { GRID_DIJKSTRA_CODE, gridDijkstraSteps } from "./algorithms/grid-dijkstra.ts";
 import { createCodePanel, type CodeListing } from "./code-panel.ts";
+import { buildGridAstarQuestion, checkGridAstarAnswer } from "./grid-astar-predict.ts";
 import { buildGridBfsQuestion, checkGridBfsAnswer } from "./grid-bfs-predict.ts";
 import { buildGridDfsQuestion, checkGridDfsAnswer } from "./grid-dfs-predict.ts";
 import { buildGridDijkstraQuestion, checkGridDijkstraAnswer } from "./grid-dijkstra-predict.ts";
@@ -85,7 +86,7 @@ interface GridPlayer<Step extends GridCaptionStep> {
   readonly code: CodeListing | null;
   /**
    * Predict-next-step check, or null when this search does not ask yet.
-   * Breadth-first search, depth-first search, and Dijkstra ask. A* does not ask yet.
+   * Breadth-first search, depth-first search, Dijkstra, and A* ask.
    */
   readonly predict: GridPredict<Step> | null;
 }
@@ -167,7 +168,10 @@ export function mountGridAstar(stage: HTMLElement): () => void {
     frame: gridAstarFrame,
     caption: gridAstarResultLabel,
     code: GRID_ASTAR_CODE,
-    predict: null,
+    predict: {
+      build: buildGridAstarQuestion,
+      check: checkGridAstarAnswer,
+    },
   });
 }
 

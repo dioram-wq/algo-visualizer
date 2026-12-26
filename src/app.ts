@@ -8,6 +8,7 @@ import { mountQuickSort } from "./quicksort-view.ts";
 import { mountLinkedList } from "./linked-list-view.ts";
 import { mountQueue } from "./queue-view.ts";
 import { mountStack } from "./stack-view.ts";
+import { mountTopologicalSort } from "./topological-sort-view.ts";
 
 type AlgorithmId =
   | "binary-search"
@@ -22,7 +23,8 @@ type AlgorithmId =
   | "grid-bfs"
   | "grid-dfs"
   | "grid-dijkstra"
-  | "grid-astar";
+  | "grid-astar"
+  | "topological-sort";
 
 const ALGORITHMS: readonly { id: AlgorithmId; label: string }[] = [
   { id: "binary-search", label: "Binary search" },
@@ -38,6 +40,7 @@ const ALGORITHMS: readonly { id: AlgorithmId; label: string }[] = [
   { id: "grid-dfs", label: "Grid DFS" },
   { id: "grid-dijkstra", label: "Grid Dijkstra" },
   { id: "grid-astar", label: "Grid A*" },
+  { id: "topological-sort", label: "Topological sort" },
 ];
 
 export function mountApp(root: HTMLElement): void {
@@ -121,6 +124,8 @@ function mountAlgorithm(stage: HTMLElement, id: AlgorithmId): () => void {
       return mountGridDijkstra(stage);
     case "grid-astar":
       return mountGridAstar(stage);
+    case "topological-sort":
+      return mountTopologicalSort(stage);
     default: {
       const unexpected: never = id;
       throw new Error(`Unexpected algorithm: ${String(unexpected)}`);

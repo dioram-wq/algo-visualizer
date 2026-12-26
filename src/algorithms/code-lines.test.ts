@@ -45,6 +45,13 @@ import {
   type GridAstarStep,
 } from "./grid-astar.ts";
 import {
+  TOPOLOGICAL_SORT_CODE,
+  topologicalSortSteps,
+  type TopologicalSortAction,
+  type TopologicalSortEdge,
+  type TopologicalSortStep,
+} from "./topological-sort.ts";
+import {
   LINKED_LIST_CODE,
   linkedListSteps,
   type LinkedListAction,
@@ -210,6 +217,16 @@ const GRID_ASTAR_TEXT: Record<GridAstarAction, string> = {
   "no-path": "    there is no path",
 };
 
+const TOPOLOGICAL_SORT_TEXT: Record<TopologicalSortAction, string> = {
+  degrees: "    count the in-degree of each node",
+  ready: "    enqueue every node with in-degree 0",
+  dequeue: "        dequeue a node and append it to the order",
+  decrement: "            decrement that neighbor's in-degree",
+  enqueue: "            if the in-degree is 0 then enqueue that neighbor",
+  done: "    if every node is in the order then return the order",
+  cycle: "    the remaining nodes form a cycle",
+};
+
 /** A scan swap leaves the pivot at the end. Seating it records the pivot on the left. */
 function quickSortLineText(step: QuickSortStep): string {
   if (step.action === "swap" && step.pivot !== null && step.pivot === step.left) {
@@ -334,6 +351,15 @@ function gridDijkstraLineText(step: GridDijkstraStep): string {
 /** Insert, settle, goal, relax, and an empty frontier are different lines. */
 function gridAstarLineText(step: GridAstarStep): string {
   return GRID_ASTAR_TEXT[step.action];
+}
+
+/** Count, ready, dequeue, decrement, enqueue, finish, and cycle are different lines. */
+function topologicalSortLineText(step: TopologicalSortStep): string {
+  return TOPOLOGICAL_SORT_TEXT[step.action];
+}
+
+function topoEdge(from: string, to: string): TopologicalSortEdge {
+  return [from, to];
 }
 
 function gridCells(rows: readonly string[]): GridCell[][] {
@@ -1985,6 +2011,179 @@ describe("grid A* step lines", () => {
     expect(foundLine).not.toBeNull();
     expect(noPathLine).not.toBeNull();
     expect(new Set([insertLine, settleLine, relaxLine, foundLine, noPathLine]).size).toBe(5);
+  });
+});
+
+describe("topological sort step lines", () => {
+  it("lists the pseudocode the panel shows", () => {
+    expect([...TOPOLOGICAL_SORT_CODE.lines]).toEqual([
+      "Kahn(nodes, edges)",
+      "    count the in-degree of each node",
+      "    enqueue every node with in-degree 0",
+      "    while the queue is not empty",
+      "        dequeue a node and append it to the order",
+      "        for each outgoing neighbor",
+      "            decrement that neighbor's in-degree",
+      "            if the in-degree is 0 then enqueue that neighbor",
+      "    if every node is in the order then return the order",
+      "    the remaining nodes form a cycle",
+    ]);
+  });
+
+  it("points the in-degree count, the ready queue, each dequeue, each decrement, and each enqueue at their lines", () => {
+    const steps = topologicalSortSteps(["A", "B", "C"], [topoEdge("A", "B"), topoEdge("B", "C")]);
+    expect(steps.map((step) => step.action)).toEqual([
+      "degrees",
+      "ready",
+      "dequeue",
+      "decrement",
+      "enqueue",
+      "dequeue",
+      "decrement",
+      "enqueue",
+      "dequeue",
+      "done",
+    ]);
+    const dequeued = steps.filter((step) => step.action === "dequeue");
+    const decremented = steps.filter((step) => step.action === "decrement");
+    const enqueued = steps.filter((step) => step.action === "enqueue");
+    expect(dequeued.length).toBeGreaterThan(1);
+    expect(decremented.length).toBeGreaterThan(1);
+    expect(enqueued.length).toBeGreaterThan(1);
+    expect(new Set(dequeued.map((step) => step.line)).size).toBe(1);
+    expect(new Set(decremented.map((step) => step.line)).size).toBe(1);
+    expect(new Set(enqueued.map((step) => step.line)).size).toBe(1);
+    expect(steps[0]?.line).not.toBe(steps[1]?.line);
+    expect(dequeued[0]?.line).not.toBe(decremented[0]?.line);
+    expect(decremented[0]?.line).not.toBe(enqueued[0]?.line);
+    for (const step of steps) {
+      expectLine(TOPOLOGICAL_SORT_CODE, step.line, topologicalSortLineText(step));
+    }
+  });
+
+  it("points a finished order at the done line, including an empty graph", () => {
+    const chain = topologicalSortSteps(["A", "B"], [topoEdge("A", "B")]);
+    const empty = topologicalSortSteps([], []);
+    const single = topologicalSortSteps(["A"], []);
+    expect(chain.at(-1)?.action).toBe("done");
+    expect(empty.at(-1)?.action).toBe("done");
+    expect(single.at(-1)?.action).toBe("done");
+    for (const step of [...chain, ...empty, ...single]) {
+      expectLine(TOPOLOGICAL_SORT_CODE, step.line, topologicalSortLineText(step));
+    }
+    expect(chain.at(-1)?.line).toBe(empty.at(-1)?.line);
+    expect(chain.at(-1)?.line).toBe(single.at(-1)?.line);
+    expect(chain.find((step) => step.action === "dequeue")?.line).not.toBe(chain.at(-1)?.line);
+  });
+
+  it("points a leftover cycle at the cycle line, including a full cycle and a cycle after a prefix", () => {
+    const full = topologicalSortSteps(
+      ["A", "B", "C"],
+      [topoEdge("A", "B"), topoEdge("B", "C"), topoEdge("C", "A")],
+    );
+    const partial = topologicalSortSteps(
+      ["A", "B", "C", "D"],
+      [topoEdge("A", "B"), topoEdge("B", "C"), topoEdge("C", "B")],
+    );
+    expect(full.map((step) => step.action)).toEqual(["degrees", "ready", "cycle"]);
+    expect(partial.at(-1)?.action).toBe("cycle");
+    expect(partial.at(-1)?.remaining).toEqual(["B", "C"]);
+    for (const step of [...full, ...partial]) {
+      expectLine(TOPOLOGICAL_SORT_CODE, step.line, topologicalSortLineText(step));
+    }
+    expect(full.at(-1)?.line).toBe(partial.at(-1)?.line);
+    expect(full.find((step) => step.action === "ready")?.line).not.toBe(full.at(-1)?.line);
+    expect(partial.find((step) => step.action === "dequeue")?.line).not.toBe(partial.at(-1)?.line);
+  });
+
+  it("keeps every action inside the listing", () => {
+    const scripts: { nodes: readonly string[]; edges: readonly TopologicalSortEdge[] }[] = [
+      { nodes: [], edges: [] },
+      { nodes: ["A"], edges: [] },
+      { nodes: ["A", "B", "C"], edges: [topoEdge("A", "B"), topoEdge("B", "C")] },
+      {
+        nodes: ["A", "B", "C", "D"],
+        edges: [topoEdge("A", "B"), topoEdge("A", "C"), topoEdge("B", "D"), topoEdge("C", "D")],
+      },
+      { nodes: ["A", "B", "C", "D"], edges: [topoEdge("A", "B"), topoEdge("C", "D")] },
+      { nodes: ["C", "A", "B"], edges: [topoEdge("A", "B"), topoEdge("C", "B")] },
+      { nodes: ["A", "B", "C"], edges: [topoEdge("A", "B"), topoEdge("B", "C"), topoEdge("C", "A")] },
+      {
+        nodes: ["A", "B", "C", "D"],
+        edges: [topoEdge("A", "B"), topoEdge("B", "C"), topoEdge("C", "B")],
+      },
+    ];
+    const seen = new Set<TopologicalSortAction>();
+    let sawDegrees = false;
+    let sawReady = false;
+    let sawDequeue = false;
+    let sawDecrement = false;
+    let sawEnqueue = false;
+    let sawDone = false;
+    let sawCycle = false;
+    let degreesLine: number | null = null;
+    let readyLine: number | null = null;
+    let dequeueLine: number | null = null;
+    let decrementLine: number | null = null;
+    let enqueueLine: number | null = null;
+    let doneLine: number | null = null;
+    let cycleLine: number | null = null;
+    for (const script of scripts) {
+      const steps = topologicalSortSteps(script.nodes, script.edges);
+      expect(steps.length).toBeGreaterThan(0);
+      for (const step of steps) {
+        expectLine(TOPOLOGICAL_SORT_CODE, step.line, topologicalSortLineText(step));
+        seen.add(step.action);
+        if (step.action === "degrees") {
+          sawDegrees = true;
+          degreesLine = step.line;
+        }
+        if (step.action === "ready") {
+          sawReady = true;
+          readyLine = step.line;
+        }
+        if (step.action === "dequeue") {
+          sawDequeue = true;
+          dequeueLine = step.line;
+        }
+        if (step.action === "decrement") {
+          sawDecrement = true;
+          decrementLine = step.line;
+        }
+        if (step.action === "enqueue") {
+          sawEnqueue = true;
+          enqueueLine = step.line;
+        }
+        if (step.action === "done") {
+          sawDone = true;
+          doneLine = step.line;
+        }
+        if (step.action === "cycle") {
+          sawCycle = true;
+          cycleLine = step.line;
+        }
+      }
+    }
+    expect([...seen].sort()).toEqual(
+      ["cycle", "decrement", "degrees", "dequeue", "done", "enqueue", "ready"].sort(),
+    );
+    expect(sawDegrees).toBe(true);
+    expect(sawReady).toBe(true);
+    expect(sawDequeue).toBe(true);
+    expect(sawDecrement).toBe(true);
+    expect(sawEnqueue).toBe(true);
+    expect(sawDone).toBe(true);
+    expect(sawCycle).toBe(true);
+    expect(degreesLine).not.toBeNull();
+    expect(readyLine).not.toBeNull();
+    expect(dequeueLine).not.toBeNull();
+    expect(decrementLine).not.toBeNull();
+    expect(enqueueLine).not.toBeNull();
+    expect(doneLine).not.toBeNull();
+    expect(cycleLine).not.toBeNull();
+    expect(
+      new Set([degreesLine, readyLine, dequeueLine, decrementLine, enqueueLine, doneLine, cycleLine]).size,
+    ).toBe(7);
   });
 });
 

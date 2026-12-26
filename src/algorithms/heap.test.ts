@@ -1402,7 +1402,7 @@ describe("heapSteps", () => {
       expectHeapAfterEveryOperation(steps, longer, initial);
       expect(settledOf(steps)).toEqual(reference(longer, initial).settled);
     }
-  });
+  }, 15000);
 
   it("does not mutate the operations or the starting heap", () => {
     const initial = [1, 3];

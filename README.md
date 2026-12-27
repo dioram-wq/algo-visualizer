@@ -18,6 +18,7 @@ npm run build
 - Insertion sort step generator (`src/algorithms/insertion-sort.ts`)
 - Merge sort step generator (`src/algorithms/merge-sort.ts`)
 - Quicksort step generator (`src/algorithms/quicksort.ts`)
+- Selection sort step generator (`src/algorithms/selection-sort.ts`)
 - Stack step generator (`src/algorithms/stack.ts`)
 - Queue step generator (`src/algorithms/queue.ts`)
 - Linked list step generator (`src/algorithms/linked-list.ts`)
@@ -37,6 +38,8 @@ The insertion sort generator takes any array of finite numbers and does not muta
 The merge sort generator takes any array of finite numbers and does not mutate it. It records the starting array, every split of a subarray, every comparison while two sorted halves are merged, and every write back into the array, and it ends on the sorted array. Each step includes the pseudocode line for that moment, and the page highlights it. With Predict next step on, the page asks whether the next step splits, compares, writes, or finishes before it advances.
 
 The quicksort generator takes any array of finite numbers and does not mutate it. It uses Lomuto partition, with the last element of the active range as the pivot. It records the starting array, the active subarray range, each pivot choice, every comparison, every swap, and the pivot's final position, and it ends on the sorted array. Each step includes the pseudocode line for that moment, and the page highlights it. With Predict next step on, the page asks whether the next step chooses a pivot, compares against it, swaps, places the pivot, or finishes before it advances.
+
+The selection sort generator takes any array of finite numbers and does not mutate it. Each pass takes the next unsorted index as the opening minimum, then scans the rest of the array. A strictly smaller value becomes the new minimum, and equal values leave the earlier minimum in place. After the scan, that minimum swaps into the pass index unless it is already there. It records the starting array, each opening minimum, every comparison against the current minimum, every later minimum, every swap that seats a minimum, and it ends on the sorted array. Each step includes the pseudocode line for that moment. The playable view and the predict-next-step check will follow.
 
 The stack generator takes a list of push, pop, and peek operations and an optional starting stack, and does not mutate either. It records the starting stack, each operation, the pushed, popped, or peeked value, an underflow when pop or peek hits an empty stack, and the stack contents after each operation. With Predict next step on, the page asks whether the next step pushes, pops, peeks, or underflows before it advances.
 
@@ -77,3 +80,4 @@ This project is built with AI pair programming (Cursor agents) under Diogo's dir
 11. Weighted paths: Dijkstra on a small grid. **Done.** The generator is `src/algorithms/grid-dijkstra.ts`, and the page plays it with the shared controls. With Predict next step on, the page asks whether the next step settles a cell, relaxes a neighbor, reaches the goal, or finishes with no path (`src/grid-dijkstra-predict.ts`).
 12. A* pathfinding on a weighted grid. **Done.** The generator is `src/algorithms/grid-astar.ts`, and the page plays it with the shared controls. With Predict next step on, the page asks whether the next step settles a cell, relaxes a neighbor, reaches the goal, or finishes with no path (`src/grid-astar-predict.ts`).
 13. Topological sort (Kahn's algorithm) on a small directed graph. **Done.** The generator is `src/algorithms/topological-sort.ts`, and the page plays it with the shared controls. With Predict next step on, the page asks whether the next step enqueues every node with in-degree 0, dequeues a node, decrements a neighbor's in-degree, enqueues a neighbor whose in-degree reaches 0, finishes with a valid order, or reports a cycle (`src/topological-sort-predict.ts`).
+14. Selection sort. The step generator `src/algorithms/selection-sort.ts` is in place, with tests for ordering, already-sorted input, duplicates, empty and single-element arrays, and the step sequence and line indices. The playable view with the shared controls and the predict-next-step check will follow in a later session.

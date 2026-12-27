@@ -66,6 +66,12 @@ import {
   type QuickSortStep,
 } from "./quicksort.ts";
 import {
+  SELECTION_SORT_CODE,
+  selectionSortSteps,
+  type SelectionSortAction,
+  type SelectionSortStep,
+} from "./selection-sort.ts";
+import {
   QUEUE_CODE,
   queueSteps,
   type QueueAction,
@@ -111,6 +117,16 @@ const QUICKSORT_TEXT: Record<QuickSortAction, string> = {
   place: "    pivot is in its final position",
   done: "the array is sorted",
 };
+
+const SELECTION_SORT_TEXT: Record<SelectionSortAction, string> = {
+  start: "for i <- 0 to n - 2",
+  min: "    min <- i",
+  compare: "        if a[j] < a[min]",
+  swap: "    swap a[i] and a[min]",
+  done: "the array is sorted",
+};
+
+const SELECTION_SORT_UPDATE_MIN = "            min <- j";
 
 const QUICKSORT_PIVOT_SWAP = "    swap a[store] and a[high]";
 
@@ -226,6 +242,14 @@ const TOPOLOGICAL_SORT_TEXT: Record<TopologicalSortAction, string> = {
   done: "    if every node is in the order then return the order",
   cycle: "    the remaining nodes form a cycle",
 };
+
+/** The opening minimum of a pass and a later update are different lines. */
+function selectionSortLineText(step: SelectionSortStep): string {
+  if (step.action === "min" && step.minIndex !== null && step.minIndex !== step.sortedPrefix) {
+    return SELECTION_SORT_UPDATE_MIN;
+  }
+  return SELECTION_SORT_TEXT[step.action];
+}
 
 /** A scan swap leaves the pivot at the end. Seating it records the pivot on the left. */
 function quickSortLineText(step: QuickSortStep): string {
@@ -620,6 +644,85 @@ describe("quicksort step lines", () => {
     }
     expect(sawScanSwap).toBe(true);
     expect(sawPivotSwap).toBe(true);
+  });
+});
+
+describe("selection sort step lines", () => {
+  it("lists the pseudocode the panel shows", () => {
+    expect([...SELECTION_SORT_CODE.lines]).toEqual([
+      "for i <- 0 to n - 2",
+      "    min <- i",
+      "    for j <- i + 1 to n - 1",
+      "        if a[j] < a[min]",
+      "            min <- j",
+      "    swap a[i] and a[min]",
+      "the array is sorted",
+    ]);
+  });
+
+  it("points start, each minimum, each comparison, each swap, and the finish at their lines", () => {
+    const steps = selectionSortSteps([3, 1, 2]);
+    expect(steps.map((step) => step.action)).toEqual([
+      "start",
+      "min",
+      "compare",
+      "min",
+      "compare",
+      "swap",
+      "min",
+      "compare",
+      "min",
+      "swap",
+      "done",
+    ]);
+    const opening = steps.filter((step) => step.action === "min" && step.minIndex === step.sortedPrefix);
+    const updated = steps.filter((step) => step.action === "min" && step.minIndex !== step.sortedPrefix);
+    expect(opening.length).toBeGreaterThan(0);
+    expect(updated.length).toBeGreaterThan(0);
+    expect(opening[0]?.line).not.toBe(updated[0]?.line);
+    for (const step of steps) {
+      expectLine(SELECTION_SORT_CODE, step.line, selectionSortLineText(step));
+    }
+  });
+
+  it("points an already seated minimum at the next pass, with no swap", () => {
+    const steps = selectionSortSteps([1, 2, 3]);
+    expect(steps.some((step) => step.action === "swap")).toBe(false);
+    expect(steps.some((step) => step.action === "min" && step.minIndex !== step.sortedPrefix)).toBe(
+      false,
+    );
+    for (const step of steps) {
+      expectLine(SELECTION_SORT_CODE, step.line, selectionSortLineText(step));
+    }
+  });
+
+  it("points an empty array and a single value at the finished line", () => {
+    for (const input of [[], [7]]) {
+      const steps = selectionSortSteps(input);
+      expect(steps).toHaveLength(1);
+      expect(steps[0]?.action).toBe("done");
+      expectLine(SELECTION_SORT_CODE, steps[0]?.line ?? -1, SELECTION_SORT_TEXT.done);
+    }
+  });
+
+  it("keeps every action inside the listing", () => {
+    const samples = [[], [1], [1, 2, 3, 4], [4, 3, 2, 1], [5, 2, 4, 6, 1, 3], [2, 2, 1]];
+    let sawOpeningMin = false;
+    let sawUpdatedMin = false;
+    let sawSwap = false;
+    for (const input of samples) {
+      const steps = selectionSortSteps(input);
+      expect(steps.length).toBeGreaterThan(0);
+      for (const step of steps) {
+        expectLine(SELECTION_SORT_CODE, step.line, selectionSortLineText(step));
+        if (step.action === "min" && step.minIndex === step.sortedPrefix) sawOpeningMin = true;
+        if (step.action === "min" && step.minIndex !== step.sortedPrefix) sawUpdatedMin = true;
+        if (step.action === "swap") sawSwap = true;
+      }
+    }
+    expect(sawOpeningMin).toBe(true);
+    expect(sawUpdatedMin).toBe(true);
+    expect(sawSwap).toBe(true);
   });
 });
 

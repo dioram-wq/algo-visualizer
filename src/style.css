@@ -395,6 +395,11 @@ h2 {
   border-color: var(--pivot);
 }
 
+.bar.is-min .column {
+  background: var(--pivot);
+  border-color: var(--pivot);
+}
+
 .bar.is-compare .column {
   background: var(--mid);
   border-color: var(--mid);
@@ -420,6 +425,11 @@ h2 {
 }
 
 .swatch.is-pivot {
+  background: var(--pivot);
+  border-color: var(--pivot);
+}
+
+.swatch.is-min {
   background: var(--pivot);
   border-color: var(--pivot);
 }

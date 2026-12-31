@@ -6,6 +6,11 @@ import {
   type BinarySearchComparison,
 } from "./binary-search.ts";
 import {
+  BUBBLE_SORT_CODE,
+  bubbleSortSteps,
+  type BubbleSortAction,
+} from "./bubble-sort.ts";
+import {
   INSERTION_SORT_CODE,
   insertionSortSteps,
   type InsertionSortAction,
@@ -92,6 +97,15 @@ const BINARY_SEARCH_TEXT: Record<BinarySearchComparison, string> = {
   less: "    if a[mid] < target then low <- mid + 1",
   greater: "    else high <- mid - 1",
   absent: "return not found",
+};
+
+const BUBBLE_SORT_TEXT: Record<BubbleSortAction, string> = {
+  start: "for i <- 0 to n - 2",
+  compare: "        if a[j] > a[j + 1]",
+  swap: "            swap a[j] and a[j + 1]",
+  pass: "    the value at n - i - 1 is in its final place",
+  early: "    if not swapped then the array is sorted",
+  done: "the array is sorted",
 };
 
 const INSERTION_SORT_TEXT: Record<InsertionSortAction, string> = {
@@ -450,6 +464,94 @@ describe("binary search step lines", () => {
         expectLine(BINARY_SEARCH_CODE, step.line, BINARY_SEARCH_TEXT[step.comparison]);
       }
     }
+  });
+});
+
+describe("bubble sort step lines", () => {
+  it("lists the pseudocode the panel shows", () => {
+    expect([...BUBBLE_SORT_CODE.lines]).toEqual([
+      "for i <- 0 to n - 2",
+      "    swapped <- false",
+      "    for j <- 0 to n - i - 2",
+      "        if a[j] > a[j + 1]",
+      "            swap a[j] and a[j + 1]",
+      "            swapped <- true",
+      "    if not swapped then the array is sorted",
+      "    the value at n - i - 1 is in its final place",
+      "the array is sorted",
+    ]);
+  });
+
+  it("points start, each comparison, each swap, a pass end, an early exit, and the finish at their lines", () => {
+    const steps = bubbleSortSteps([3, 1, 2]);
+    expect(steps.map((step) => step.action)).toEqual([
+      "start",
+      "compare",
+      "swap",
+      "compare",
+      "swap",
+      "pass",
+      "compare",
+      "early",
+      "done",
+    ]);
+    const ordered = steps.filter((step) => step.action === "compare" && step.outOfOrder === false);
+    const swapped = steps.filter((step) => step.action === "compare" && step.outOfOrder === true);
+    expect(ordered.length).toBeGreaterThan(0);
+    expect(swapped.length).toBeGreaterThan(0);
+    expect(steps.find((step) => step.action === "pass")?.line).not.toBe(
+      steps.find((step) => step.action === "early")?.line,
+    );
+    for (const step of steps) {
+      expectLine(BUBBLE_SORT_CODE, step.line, BUBBLE_SORT_TEXT[step.action]);
+    }
+  });
+
+  it("points an already sorted array at the early-exit line after the first pass", () => {
+    const steps = bubbleSortSteps([1, 2, 3, 4]);
+    expect(steps.map((step) => step.action)).toEqual([
+      "start",
+      "compare",
+      "compare",
+      "compare",
+      "early",
+      "done",
+    ]);
+    expect(steps.some((step) => step.action === "swap")).toBe(false);
+    expect(steps.some((step) => step.action === "pass")).toBe(false);
+    for (const step of steps) {
+      expectLine(BUBBLE_SORT_CODE, step.line, BUBBLE_SORT_TEXT[step.action]);
+    }
+    expect(steps.find((step) => step.action === "early")?.line).not.toBe(steps.at(-1)?.line);
+  });
+
+  it("points an empty array and a single value at the finished line", () => {
+    for (const input of [[], [7]]) {
+      const steps = bubbleSortSteps(input);
+      expect(steps).toHaveLength(1);
+      expect(steps[0]?.action).toBe("done");
+      expectLine(BUBBLE_SORT_CODE, steps[0]?.line ?? -1, BUBBLE_SORT_TEXT.done);
+    }
+  });
+
+  it("keeps every action inside the listing", () => {
+    const samples = [[], [1], [1, 2, 3, 4], [4, 3, 2, 1], [5, 2, 4, 6, 1, 3], [2, 2, 1], [3, 1, 2]];
+    let sawPass = false;
+    let sawEarly = false;
+    let sawSwap = false;
+    for (const input of samples) {
+      const steps = bubbleSortSteps(input);
+      expect(steps.length).toBeGreaterThan(0);
+      for (const step of steps) {
+        expectLine(BUBBLE_SORT_CODE, step.line, BUBBLE_SORT_TEXT[step.action]);
+        if (step.action === "pass") sawPass = true;
+        if (step.action === "early") sawEarly = true;
+        if (step.action === "swap") sawSwap = true;
+      }
+    }
+    expect(sawPass).toBe(true);
+    expect(sawEarly).toBe(true);
+    expect(sawSwap).toBe(true);
   });
 });
 

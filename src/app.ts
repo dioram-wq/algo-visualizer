@@ -1,5 +1,6 @@
 import { mountBinarySearch } from "./binary-search-view.ts";
 import { mountBst } from "./bst-view.ts";
+import { mountBubbleSort } from "./bubble-sort-view.ts";
 import { mountGridAstar, mountGridBfs, mountGridDfs, mountGridDijkstra } from "./grid-view.ts";
 import { mountHeap } from "./heap-view.ts";
 import { mountInsertionSort } from "./insertion-sort-view.ts";
@@ -15,6 +16,7 @@ type AlgorithmId =
   | "binary-search"
   | "insertion-sort"
   | "selection-sort"
+  | "bubble-sort"
   | "merge-sort"
   | "quicksort"
   | "stack"
@@ -32,6 +34,7 @@ const ALGORITHMS: readonly { id: AlgorithmId; label: string }[] = [
   { id: "binary-search", label: "Binary search" },
   { id: "insertion-sort", label: "Insertion sort" },
   { id: "selection-sort", label: "Selection sort" },
+  { id: "bubble-sort", label: "Bubble sort" },
   { id: "merge-sort", label: "Merge sort" },
   { id: "quicksort", label: "Quicksort" },
   { id: "stack", label: "Stack" },
@@ -107,6 +110,8 @@ function mountAlgorithm(stage: HTMLElement, id: AlgorithmId): () => void {
       return mountInsertionSort(stage);
     case "selection-sort":
       return mountSelectionSort(stage);
+    case "bubble-sort":
+      return mountBubbleSort(stage);
     case "merge-sort":
       return mountMergeSort(stage);
     case "quicksort":

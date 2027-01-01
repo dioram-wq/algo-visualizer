@@ -8,9 +8,20 @@ import {
   bubbleSortFrame,
   type BubbleSortBar,
 } from "./bubble-sort-layout.ts";
+import {
+  buildBubbleSortQuestion,
+  checkBubbleSortAnswer,
+} from "./bubble-sort-predict.ts";
 import { createCodePanel } from "./code-panel.ts";
 import { parseNumberList } from "./parse-numbers.ts";
 import { createPlayback } from "./playback.ts";
+import { createPredictRandom, type PredictQuestion } from "./predict.ts";
+import {
+  emptyPredictAttempts,
+  formatPredictScore,
+  recordPredictAttempt,
+  type PredictAttempt,
+} from "./predict-score.ts";
 
 /** Same sample as insertion sort, so the two passes can be compared. */
 export const DEFAULT_BUBBLE_SORT_ARRAY = "5, 2, 4, 6, 1, 3";
@@ -21,6 +32,11 @@ const PLAYBACK_SPEEDS = [
   { value: 2, label: "2×" },
   { value: 4, label: "4×" },
 ] as const;
+
+interface PredictRound {
+  readonly question: PredictQuestion;
+  readonly verdict: { readonly chosenId: string; readonly correct: boolean } | null;
+}
 
 /** Mount the bubble sort player. The returned function stops its timer and key handling. */
 export function mountBubbleSort(stage: HTMLElement): () => void {
@@ -88,9 +104,15 @@ export function mountBubbleSort(stage: HTMLElement): () => void {
   stepScrubber.value = "0";
   stepScrubber.disabled = true;
   stepLabel.append(stepScrubber);
+  const predictLabel = document.createElement("label");
+  predictLabel.className = "predict-toggle";
+  const predictInput = document.createElement("input");
+  predictInput.type = "checkbox";
+  predictInput.name = "predict";
+  predictLabel.append(predictInput, document.createTextNode("Predict next step"));
   const progress = document.createElement("p");
   progress.className = "progress";
-  toolbar.append(previous, play, next, stepLabel, speedLabel, progress);
+  toolbar.append(previous, play, next, stepLabel, speedLabel, predictLabel, progress);
 
   const bars = document.createElement("div");
   bars.className = "bars";
@@ -111,13 +133,47 @@ export function mountBubbleSort(stage: HTMLElement): () => void {
   message.className = "message";
   message.setAttribute("aria-live", "polite");
 
-  stage.append(heading, intro, form, error, toolbar, bars, legend, code.element, message);
+  const predictPanel = document.createElement("section");
+  predictPanel.className = "predict";
+  predictPanel.hidden = true;
+  const predictPrompt = document.createElement("p");
+  predictPrompt.className = "predict-prompt";
+  const predictOptions = document.createElement("div");
+  predictOptions.className = "predict-options";
+  predictOptions.setAttribute("role", "group");
+  predictOptions.setAttribute("aria-label", "What happens next?");
+  const predictFeedback = document.createElement("p");
+  predictFeedback.className = "predict-feedback";
+  predictFeedback.setAttribute("role", "status");
+  const predictScore = document.createElement("p");
+  predictScore.className = "predict-score";
+  predictScore.setAttribute("aria-live", "polite");
+  predictPanel.append(predictPrompt, predictOptions, predictFeedback, predictScore);
+
+  stage.append(
+    heading,
+    intro,
+    form,
+    error,
+    toolbar,
+    bars,
+    legend,
+    predictPanel,
+    code.element,
+    message,
+  );
 
   let steps: BubbleSortStep[] = [];
+  let predictOn = false;
+  let round: PredictRound | null = null;
+  let revealed: PredictRound | null = null;
+  let attempts: readonly PredictAttempt[] = emptyPredictAttempts();
   const playback = createPlayback();
 
   const showError = (text: string): void => {
     steps = [];
+    round = null;
+    attempts = emptyPredictAttempts();
     playback.pause();
     playback.setLength(0);
     error.hidden = false;
@@ -125,11 +181,96 @@ export function mountBubbleSort(stage: HTMLElement): () => void {
     render();
   };
 
+  const renderPredict = (): void => {
+    const hasSteps = playback.length > 0 && steps.length > 0;
+    predictPanel.hidden = !predictOn || !hasSteps;
+    predictOptions.replaceChildren();
+    predictOptions.setAttribute("aria-label", round?.question.prompt ?? "What happens next?");
+    predictFeedback.textContent = "";
+    predictFeedback.classList.remove("is-correct", "is-wrong");
+    predictPrompt.classList.toggle("is-asking", round !== null);
+
+    if (!predictOn || !hasSteps) {
+      predictPrompt.textContent = "";
+      predictScore.textContent = "";
+      revealed = null;
+      return;
+    }
+
+    predictScore.textContent = formatPredictScore(attempts);
+
+    if (!round) {
+      const atEnd = playback.index >= playback.length - 1;
+      predictPrompt.textContent = atEnd
+        ? "This is the last step."
+        : "Press Next to predict the following step.";
+      revealed = null;
+      return;
+    }
+
+    predictPrompt.textContent = round.question.prompt;
+    for (const option of round.question.options) {
+      const button = document.createElement("button");
+      button.type = "button";
+      const chosen = round.verdict?.chosenId === option.id;
+      const isCorrectOption = option.id === round.question.correctId;
+      let text = option.label;
+      if (round.verdict && isCorrectOption) {
+        button.classList.add("is-correct");
+        text = `${option.label} (correct)`;
+      } else if (round.verdict && chosen) {
+        button.classList.add("is-wrong");
+        text = `${option.label} (your guess)`;
+      }
+      button.textContent = text;
+      button.disabled = round.verdict !== null;
+      button.addEventListener("click", () => {
+        answer(option.id);
+      });
+      predictOptions.append(button);
+    }
+
+    if (round.verdict?.correct) {
+      predictFeedback.textContent = "Correct.";
+      predictFeedback.classList.add("is-correct");
+    } else if (round.verdict) {
+      const correctOption = round.question.options.find(
+        (option) => option.id === round?.question.correctId,
+      );
+      predictFeedback.textContent = correctOption
+        ? `Not quite. ${correctOption.label}.`
+        : "Not quite.";
+      predictFeedback.classList.add("is-wrong");
+    }
+
+    if (round !== revealed) {
+      revealed = round;
+      revealPredict();
+    }
+  };
+
+  /** Keep the bars and the question on screen together. */
+  const revealPredict = (): void => {
+    const margin = 16;
+    const barsRect = bars.getBoundingClientRect();
+    const panelRect = predictPanel.getBoundingClientRect();
+    const top = Math.min(barsRect.top, panelRect.top);
+    const bottom = Math.max(barsRect.bottom, panelRect.bottom);
+    const height = bottom - top;
+    const viewHeight = window.innerHeight;
+    const idealTop = height + margin * 2 <= viewHeight ? (viewHeight - height) / 2 : margin;
+    const delta = top - idealTop;
+    if (Math.abs(delta) < 1) return;
+    window.scrollBy({ top: delta, left: 0 });
+  };
+
   const render = (): void => {
     const atEnd = playback.length === 0 || playback.index >= playback.length - 1;
+    const asking = predictOn && round !== null && round.verdict === null;
     previous.disabled = !playback.canStepBack;
-    next.disabled = atEnd;
-    play.disabled = !playback.playing && atEnd;
+    next.disabled = atEnd || asking;
+    play.disabled = predictOn || (!playback.playing && atEnd);
+    play.title = predictOn ? "Turn off Predict next step to play straight through." : "";
     play.textContent = playback.playing ? "Pause" : "Play";
     play.setAttribute("aria-pressed", playback.playing ? "true" : "false");
     speedSelect.disabled = playback.length === 0;
@@ -146,6 +287,7 @@ export function mountBubbleSort(stage: HTMLElement): () => void {
       bars.replaceChildren();
       code.setLine(null);
       message.textContent = "";
+      renderPredict();
       return;
     }
 
@@ -157,14 +299,46 @@ export function mountBubbleSort(stage: HTMLElement): () => void {
     const frame = bubbleSortFrame(current);
     bars.setAttribute("aria-label", frame.empty ? "Empty array" : "Array bars");
     bars.replaceChildren(...frame.bars.map(renderBar));
+    renderPredict();
+  };
+
+  const answer = (optionId: string): void => {
+    if (!round || round.verdict) return;
+    const correct = checkBubbleSortAnswer(round.question, optionId);
+    attempts = recordPredictAttempt(attempts, playback.index, correct);
+    round = {
+      question: round.question,
+      verdict: { chosenId: optionId, correct },
+    };
+    playback.next();
+    render();
+  };
+
+  const requestAdvance = (): void => {
+    if (!predictOn) {
+      playback.next();
+      return;
+    }
+    if (round && round.verdict === null) return;
+    if (playback.length === 0 || playback.index >= playback.length - 1) return;
+    const question = buildBubbleSortQuestion(
+      steps,
+      playback.index,
+      createPredictRandom(playback.index + 1),
+    );
+    if (!question) return;
+    round = { question, verdict: null };
+    render();
   };
 
   const retreat = (): void => {
+    round = null;
     playback.previous();
     render();
   };
 
   const jumpToStep = (): void => {
+    round = null;
     playback.goTo(Number(stepScrubber.value));
     render();
   };
@@ -184,6 +358,8 @@ export function mountBubbleSort(stage: HTMLElement): () => void {
       showError(cause instanceof Error ? cause.message : "Bubble sort failed.");
       return;
     }
+    round = null;
+    attempts = emptyPredictAttempts();
     playback.pause();
     steps = nextSteps;
     playback.setLength(nextSteps.length);
@@ -200,11 +376,19 @@ export function mountBubbleSort(stage: HTMLElement): () => void {
     retreat();
   });
   play.addEventListener("click", () => {
+    if (predictOn) return;
     if (playback.playing) playback.pause();
     else playback.play();
   });
   next.addEventListener("click", () => {
-    playback.next();
+    requestAdvance();
+  });
+  predictInput.addEventListener("change", () => {
+    predictOn = predictInput.checked;
+    round = null;
+    attempts = emptyPredictAttempts();
+    if (predictOn) playback.pause();
+    render();
   });
   stepScrubber.addEventListener("input", () => {
     jumpToStep();
@@ -220,7 +404,7 @@ export function mountBubbleSort(stage: HTMLElement): () => void {
       retreat();
     } else if (event.key === "ArrowRight") {
       event.preventDefault();
-      playback.next();
+      requestAdvance();
     }
   };
   window.addEventListener("keydown", onKeyDown);
